@@ -4,6 +4,8 @@
 #include <unistd.h>
 #include <cstdlib>
 
+#include <engine/process/pipe.hpp>
+
 #ifdef __linux
 #    include <features.h>  // Required for __GLIBC__
 #endif
@@ -47,24 +49,23 @@ class InterruptSignaler {
         if (fd_write_ != -1 && fd_write_ != fd_read_) close(fd_write_);
     }
 
-    void setup() {
+    // Returns false when neither an eventfd nor a pipe could be made: the read can then not be interrupted.
+    bool setup() {
 #if CAN_USE_EVENTFD_FLAGS
         if (!force_pipe_fallback()) {
             fd_read_ = eventfd(0, EFD_CLOEXEC);
             if (fd_read_ != -1) {
                 // eventfd uses same FD for both
                 fd_write_ = fd_read_;
-                return;
+                return true;
             }
         }
 #endif
         int pipefds[2];
-        if (pipe(pipefds) == 0) {
-            fd_read_  = pipefds[0];
-            fd_write_ = pipefds[1];
-            fcntl(fd_read_, F_SETFD, FD_CLOEXEC);
-            fcntl(fd_write_, F_SETFD, FD_CLOEXEC);
-        }
+        if (cloexec_pipe(pipefds) != 0) return false;
+        fd_read_  = pipefds[0];
+        fd_write_ = pipefds[1];
+        return true;
     }
 
     void cleanup() {

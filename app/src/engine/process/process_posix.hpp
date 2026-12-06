@@ -187,7 +187,9 @@ class Process : public IProcess {
 
         // create a control pipe to interrupt polling when terminating
         interrupt_.cleanup();
-        interrupt_.setup();
+        if (!interrupt_.setup())
+            LOG_WARN_THREAD("Failed to create the interrupt pipe for engine {} ({}), stopping it may wait for its timeout",
+                            log_name_, strerror(errno));
 
         // Append the process to the list of running processes
         // which are killed when the program exits, as a last resort

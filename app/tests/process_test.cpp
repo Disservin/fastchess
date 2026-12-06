@@ -14,6 +14,10 @@
 #include <thread>
 #include <vector>
 
+#ifndef _WIN64
+#    include <signal.h>
+#endif
+
 namespace fastchess {
 
 #ifdef __linux__
@@ -58,19 +62,29 @@ TEST_SUITE("Engine Process") {
                 workers.emplace_back([&processes, t] {
                     for (int i = 0; i < per_thread; ++i) {
                         auto process = std::make_unique<engine::process::Process>();
-                        // Alive long enough to be looked at, then gone by itself: terminate() waits for it.
-                        if (process->init("", "sleep", "0.3", "sleep").code == engine::process::Status::OK)
+                        // Outlives the look below however slow the machine is; it is killed right after.
+                        if (process->init("", "sleep", "60", "sleep").code == engine::process::Status::OK)
                             processes[t * per_thread + i] = std::move(process);
                     }
                 });
             }
             for (auto& worker : workers) worker.join();
 
+            std::vector<pid_t> pids;
             process_list.lock();
-            for (const auto& process : process_list)
-                for (const auto& pipe : pipesOf(std::to_string(process.identifier)))
-                    if (outside.count(pipe) == 0) ++stray;
+            for (const auto& process : process_list) pids.push_back(process.identifier);
             process_list.unlock();
+
+            // Every child must still be running, or a pipe it leaked would not be seen.
+            REQUIRE(pids.size() == processes.size());
+            for (const auto pid : pids) {
+                REQUIRE(std::filesystem::exists("/proc/" + std::to_string(pid) + "/fd"));
+                for (const auto& pipe : pipesOf(std::to_string(pid)))
+                    if (outside.count(pipe) == 0) ++stray;
+            }
+
+            // Kill the children so that the Process destructors reap them at once rather than wait for them.
+            for (const auto pid : pids) kill(pid, SIGKILL);
         }
         CHECK(stray == 0);
 #else

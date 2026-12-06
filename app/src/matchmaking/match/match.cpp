@@ -10,6 +10,7 @@
 #include <core/globals/globals.hpp>
 #include <core/helper.hpp>
 #include <core/logger/logger.hpp>
+#include <core/observer.hpp>
 #include <core/time/time.hpp>
 #include <matchmaking/game_events.hpp>
 #include <types/exception.hpp>
@@ -577,7 +578,18 @@ bool Match::playMove(Player& us, Player& them) {
         return false;
     }
 
+    auto* obs      = observer::get();
+    const auto san = obs ? uci::moveToSan(board_, move) : std::string();
+
     board_.makeMove<true>(move);
+
+    if (obs) {
+        const auto mover   = ~board_.sideToMove();
+        const auto us_tl   = us.hasTimeControl() ? us.getTimeControl().getTimeLeft() : 0;
+        const auto them_tl = them.hasTimeControl() ? them.getTimeControl().getTimeLeft() : 0;
+        obs->onMove(game_id_, mover, data_.moves.back(), san, mover == Color::WHITE ? us_tl : them_tl,
+                    mover == Color::WHITE ? them_tl : us_tl);
+    }
 
     // CuteChess uses plycount/2 for its movenumber, which is wrong for epd books as it doesnt take
     // into account the fullmove counter of the starting FEN, leading to different behavior between

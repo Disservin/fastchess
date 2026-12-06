@@ -60,6 +60,7 @@ SRC_FILES_TEST   := \
 	$(TESTDIR)/line_buffer_test.cpp \
 	$(TESTDIR)/main.cpp \
 	$(TESTDIR)/match_test.cpp \
+	$(TESTDIR)/observer_test.cpp \
 	$(TESTDIR)/opening_test.cpp \
 	$(TESTDIR)/option_test.cpp \
 	$(TESTDIR)/output_factory_test.cpp \

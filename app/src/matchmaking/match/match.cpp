@@ -423,8 +423,9 @@ void Match::gameLoop(Player& first, Player& second) {
     }
 
     assert(data_.termination != MatchTermination::None);
-    assert(first.getResult() != GameResult::NONE);
-    assert(second.getResult() != GameResult::NONE);
+    // interrupted games end without a result
+    assert(data_.termination == MatchTermination::INTERRUPT || first.getResult() != GameResult::NONE);
+    assert(data_.termination == MatchTermination::INTERRUPT || second.getResult() != GameResult::NONE);
 }
 
 bool Match::playMove(Player& us, Player& them) {

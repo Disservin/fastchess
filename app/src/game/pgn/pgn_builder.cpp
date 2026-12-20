@@ -109,18 +109,20 @@ PgnBuilder::PgnBuilder(const config::Pgn& pgn_config, const MatchData& match, st
     pgn_generator_.setStartMoveNumber(move_number);
 
     for (auto it = match_.moves.begin(); it != match_.moves.end(); ++it) {
-        // check if next move is illegal
-        const auto next_illegal = std::next(it) != match_.moves.end() && !std::next(it)->legal;
+        const auto next = std::next(it);
 
-        const auto last     = std::next(it) == match_.moves.end() || next_illegal;
+        // set if the next move exists and is illegal
+        const MoveData* illegal_move = next != match_.moves.end() && !next->legal ? &*next : nullptr;
+
+        const auto last     = next == match_.moves.end() || illegal_move;
         const auto move_str = moveNotation(board, it->move);
-        const auto cmt_str  = createComment(*it, *std::next(it), next_illegal, last);
+        const auto cmt_str  = createComment(*it, illegal_move, last);
 
         pgn_generator_.addMove(move_str, cmt_str);
 
         board.makeMove<true>(chess::uci::uciToMove(board, it->move));
 
-        if (next_illegal) {
+        if (illegal_move) {
             break;
         }
     }
@@ -166,8 +168,7 @@ std::string PgnBuilder::moveNotation(chess::Board& board, const std::string& mov
     }
 }
 
-std::string PgnBuilder::createComment(const MoveData& move, const MoveData& next_move, bool illegal,
-                                      bool last) noexcept {
+std::string PgnBuilder::createComment(const MoveData& move, const MoveData* illegal_move, bool last) noexcept {
     std::string info_lines;
 
     if (!move.additional_lines.empty()) {
@@ -182,7 +183,7 @@ std::string PgnBuilder::createComment(const MoveData& move, const MoveData& next
             return addComment("book");
         }
 
-        const auto match_str = illegal ? fmt::format("{}: {}", match_.reason, next_move.move) : match_.reason;
+        const auto match_str = illegal_move ? fmt::format("{}: {}", match_.reason, illegal_move->move) : match_.reason;
         const auto score     = move.score ? static_cast<std::string>(*move.score) : "";
 
         return addComment(fmt::format("{}/{} {}", score, move.depth, formatTime(move.elapsed_millis)),

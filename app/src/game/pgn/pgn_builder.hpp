@@ -36,7 +36,8 @@ class PgnBuilder {
     // Converts a UCI move to either SAN, LAN or keeps it as UCI
     [[nodiscard]] std::string moveNotation(chess::Board& board, const std::string& move) const noexcept;
 
-    std::string createComment(const MoveData& move, const MoveData& next_move, bool illegal, bool last) noexcept;
+    // illegal_move is the illegal move following this one, or nullptr if there is none
+    std::string createComment(const MoveData& move, const MoveData* illegal_move, bool last) noexcept;
 
     std::optional<Opening> getOpeningClassification(bool is_frc_variant) const;
 

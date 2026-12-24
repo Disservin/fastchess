@@ -119,6 +119,20 @@ int main(int argc, char const *argv[]) {
             }
         } else if (cmd == "error_mode") {
             cout << "error_mode " << GetErrorMode() << endl;
+        } else if (cmd == "overlapped_read") {
+            // reads the next line as Zig's runtime does: an OVERLAPPED structure with an offset and no event
+            cout << "reading" << endl;
+
+            char buffer[64];
+            DWORD bytes = 0;
+            OVERLAPPED overlapped{};
+
+            if (ReadFile(GetStdHandle(STD_INPUT_HANDLE), buffer, sizeof(buffer), &bytes, &overlapped)) {
+                cout << "read " << std::string(buffer, bytes) << flush;
+            } else {
+                cout << "read failed " << GetLastError() << endl;
+                return 1;
+            }
 #endif
         } else if (cmd == "exit_with_output") {
             // exit right after writing, the last line without a newline

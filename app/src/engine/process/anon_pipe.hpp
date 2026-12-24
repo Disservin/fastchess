@@ -16,11 +16,19 @@ namespace fastchess {
 
 namespace engine::process {
 
-inline bool CreatePipeEx(LPHANDLE lpReadPipe, LPHANDLE lpWritePipe, LPSECURITY_ATTRIBUTES lpPipeAttributes) {
+// The end of the pipe that a child process inherits. It is opened for synchronous I/O, as standard handles are expected
+// to be: a runtime which passes an OVERLAPPED structure to ReadFile (Zig's does) gets ERROR_IO_PENDING on an
+// overlapped handle as soon as it has to wait for input.
+enum class ChildEnd { None, Read, Write };
+
+inline bool CreatePipeEx(LPHANDLE lpReadPipe, LPHANDLE lpWritePipe, LPSECURITY_ATTRIBUTES lpPipeAttributes,
+                         ChildEnd child = ChildEnd::None) {
     static std::atomic<long> pipeSerialNumber{0};
 
-    constexpr auto mode      = FILE_FLAG_OVERLAPPED;
     constexpr DWORD pipeSize = 4096;
+
+    const DWORD readMode  = child == ChildEnd::Read ? 0 : FILE_FLAG_OVERLAPPED;
+    const DWORD writeMode = child == ChildEnd::Write ? 0 : FILE_FLAG_OVERLAPPED;
 
     const auto id       = GetCurrentProcessId();
     const auto serial   = pipeSerialNumber.fetch_add(1);
@@ -30,7 +38,7 @@ inline bool CreatePipeEx(LPHANDLE lpReadPipe, LPHANDLE lpWritePipe, LPSECURITY_A
 
     HANDLE readPipeHandle = CreateNamedPipeA(  //
         pipeName.c_str(),                      //
-        PIPE_ACCESS_INBOUND | mode,            //
+        PIPE_ACCESS_INBOUND | readMode,        //
         PIPE_TYPE_BYTE | PIPE_WAIT,            //
         1,                                     // Number of pipes
         pipeSize,                              // Output buffer size
@@ -44,14 +52,14 @@ inline bool CreatePipeEx(LPHANDLE lpReadPipe, LPHANDLE lpWritePipe, LPSECURITY_A
     }
 
     // write pipe
-    HANDLE writePipeHandle = CreateFileA(  //
-        pipeName.c_str(),                  //
-        GENERIC_WRITE,                     //
-        0,                                 // No sharing
-        lpPipeAttributes,                  //
-        OPEN_EXISTING,                     //
-        FILE_ATTRIBUTE_NORMAL | mode,      //
-        nullptr                            // Template file
+    HANDLE writePipeHandle = CreateFileA(   //
+        pipeName.c_str(),                   //
+        GENERIC_WRITE,                      //
+        0,                                  // No sharing
+        lpPipeAttributes,                   //
+        OPEN_EXISTING,                      //
+        FILE_ATTRIBUTE_NORMAL | writeMode,  //
+        nullptr                             // Template file
     );
 
     if (writePipeHandle == INVALID_HANDLE_VALUE) {

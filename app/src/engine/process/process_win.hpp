@@ -59,11 +59,11 @@ class Process : public IProcess {
         saAttr.bInheritHandle       = TRUE;
         saAttr.lpSecurityDescriptor = NULL;
 
-        if (!CreatePipeEx(&hChildStdoutRead, &hChildStdoutWrite, &saAttr)) {
+        if (!CreatePipeEx(&hChildStdoutRead, &hChildStdoutWrite, &saAttr, ChildEnd::Write)) {
             return Result::Error("failed to create stdout pipe");
         }
 
-        if (!CreatePipeEx(&hChildStdinRead, &hChildStdinWrite, &saAttr)) {
+        if (!CreatePipeEx(&hChildStdinRead, &hChildStdinWrite, &saAttr, ChildEnd::Read)) {
             CloseHandle(hChildStdoutRead);
             CloseHandle(hChildStdoutWrite);
             return Result::Error("failed to create stdin pipe");

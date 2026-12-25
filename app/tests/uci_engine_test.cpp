@@ -130,6 +130,26 @@ TEST_SUITE("Uci Engine Communication Tests") {
         CHECK_FALSE(info.score.has_value());
     }
 
+    TEST_CASE("Uppercase promotions in a PV are read as lowercase") {
+        const auto info =
+            engine::UciEngine::parseInfo("info depth 9 score cp 900 pv c2c1Q e2e4 a7b8N h7h8r Nb1c3 g1f3");
+
+        CHECK(info.pv == std::vector<std::string>{"c2c1q", "e2e4", "a7b8n", "h7h8r"});
+        CHECK(engine::UciEngine::parseInfo("info pv c2c1K").pv.empty());
+    }
+
+    TEST_CASE("Uppercase promotion in the bestmove is read as lowercase") {
+        EngineConfiguration config;
+        config.cmd = path;
+
+        engine::UciEngine uci_engine(config, false);
+
+        REQUIRE(startTestEngine(uci_engine));
+        REQUIRE(uci_engine.writeEngine("bestmove_uppercase"));
+        REQUIRE(uci_engine.readEngine("bestmove", std::chrono::milliseconds(5000)).code == engine::process::Status::OK);
+        CHECK(uci_engine.bestmove() == "c2c1q");
+    }
+
     TEST_CASE("Generate exact position commands") {
         EngineConfiguration config;
         config.cmd = path;

@@ -338,9 +338,7 @@ tl::expected<bool, std::string> UciEngine::start(const std::optional<std::vector
     return true;
 }
 
-bool UciEngine::refreshUci() {
-    LOG_TRACE_THREAD("Refreshing engine {}", config_.name);
-
+void UciEngine::sendOptions() {
     // Reorder to send Threads option first, to help multi-threaded configurations
 
     auto options = config_.options;
@@ -363,6 +361,16 @@ bool UciEngine::refreshUci() {
             Logger::print<Logger::Level::WARN>("Warning; Failed to set UCI_Chess960 option for engine {}: {}",
                                                config_.name, e.what());
         }
+    }
+}
+
+bool UciEngine::refreshUci() {
+    LOG_TRACE_THREAD("Refreshing engine {}", config_.name);
+
+    // Options persist in the engine process, so they only have to be sent once.
+    if (!options_sent_) {
+        sendOptions();
+        options_sent_ = true;
     }
 
     if (!ucinewgame()) {

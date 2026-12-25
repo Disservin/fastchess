@@ -480,6 +480,45 @@ TEST_SUITE("Uci Engine Communication Tests") {
         CHECK(uci_engine->getStdoutLines()[7]->line == "command: dump_commands");
     }
 
+    TEST_CASE("Options are only sent once per engine process") {
+        EngineConfiguration config;
+        config.cmd     = path;
+        config.args    = "--button-option";
+        config.variant = VariantType::FRC;
+        config.options = {{"Hash", "1600"}, {"Clear Hash", "true"}};
+
+        const std::vector<std::string> expected = {
+            "command: uci",
+            "command: setoption name Hash value 1600",
+            "command: setoption name Clear Hash",
+            "command: setoption name UCI_Chess960 value true",
+            "command: ucinewgame",
+            "command: isready",
+            "command: ucinewgame",
+            "command: isready",
+            "command: dump_commands",
+            "commands done",
+        };
+
+        // a new engine process has to receive the options again
+        for (int i = 0; i < 2; ++i) {
+            MockUciEngine uci_engine(config, false);
+
+            CHECK(uci_engine.start(/*cpus*/ std::nullopt));
+            CHECK(uci_engine.refreshUci());
+            CHECK(uci_engine.refreshUci());
+            CHECK(uci_engine.writeEngine("dump_commands"));
+
+            const auto res = uci_engine.readEngine("commands done");
+            CHECK(res.code == engine::process::Status::OK);
+
+            std::vector<std::string> lines;
+            for (const auto* line : uci_engine.getStdoutLines()) lines.push_back(line->line);
+
+            CHECK(lines == expected);
+        }
+    }
+
     TEST_CASE("Sending a button option once without a value") {
         EngineConfiguration config;
         config.cmd     = path;

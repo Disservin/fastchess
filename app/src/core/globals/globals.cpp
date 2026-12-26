@@ -23,21 +23,19 @@ std::atomic_bool interrupted          = false;
 
 util::ThreadVector<ProcessInformation> process_list;
 
-void writeToOpenPipes() {
-    const uint64_t dummy_data = 1;
-
+void interruptReaders() {
     process_list.lock();
 
     for (const auto& process : process_list) {
-        LOG_TRACE("Writing to process with pid/handle: {}", process.identifier);
+        LOG_TRACE("Interrupting reads from process with pid/handle: {}", process.identifier);
 #ifdef _WIN64
-        [[maybe_unused]] DWORD bytes_written;
-        WriteFile(process.fd_write, &dummy_data, sizeof(dummy_data), &bytes_written, nullptr);
+        SetEvent(process.stop_event);
 #else
+        const uint64_t dummy_data = 1;
         [[maybe_unused]] ssize_t bytes_written;
         bytes_written = write(process.fd_write, &dummy_data, sizeof(dummy_data));
-#endif
         assert(bytes_written == sizeof(dummy_data));
+#endif
     }
 
     process_list.unlock();

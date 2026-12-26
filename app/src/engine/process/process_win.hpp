@@ -34,6 +34,8 @@ class Process : public IProcess {
     HANDLE hChildStdoutWrite = NULL;
     HANDLE hChildStdinRead   = NULL;
     HANDLE hChildStdinWrite  = NULL;
+    // signaled by interruptReaders()
+    HANDLE stop_event_ = NULL;
     std::array<char, buffer_size> buffer;
 
    public:
@@ -53,6 +55,11 @@ class Process : public IProcess {
         pi_ = PROCESS_INFORMATION{};
 
         output_.clear();
+
+        stop_event_ = CreateEvent(NULL, FALSE, FALSE, NULL);
+        if (!stop_event_) {
+            return Result::Error("failed to create stop event");
+        }
 
         SECURITY_ATTRIBUTES saAttr;
         saAttr.nLength              = sizeof(SECURITY_ATTRIBUTES);
@@ -90,7 +97,7 @@ class Process : public IProcess {
             si.dwFlags |= STARTF_USESTDHANDLES;
 
             if (createProcess(si)) {
-                process_list.push(ProcessInformation{pi_.hProcess, hChildStdoutWrite});
+                process_list.push(ProcessInformation{pi_.hProcess, stop_event_});
                 return Result::OK();
             }
         } catch (const std::exception& e) {
@@ -105,7 +112,8 @@ class Process : public IProcess {
         if (hChildStdoutWrite) CloseHandle(hChildStdoutWrite);
         if (hChildStdinRead) CloseHandle(hChildStdinRead);
         if (hChildStdinWrite) CloseHandle(hChildStdinWrite);
-        hChildStdoutRead = hChildStdoutWrite = hChildStdinRead = hChildStdinWrite = NULL;
+        if (stop_event_) CloseHandle(stop_event_);
+        hChildStdoutRead = hChildStdoutWrite = hChildStdinRead = hChildStdinWrite = stop_event_ = NULL;
     }
 
     [[nodiscard]] Result alive() noexcept override {
@@ -124,13 +132,16 @@ class Process : public IProcess {
     }
 
     void terminate() {
+        // before the handles are closed, interruptReaders() uses them
+        if (is_initialized_) {
+            process_list.remove_if([this](const auto& pi) { return pi.identifier == pi_.hProcess; });
+        }
+
         closesHandles();
 
         if (!is_initialized_) {
             return;
         }
-
-        process_list.remove_if([this](const auto& pi) { return pi.identifier == pi_.hProcess; });
 
         DWORD exitCode        = 0;
         const auto start_time = std::chrono::steady_clock::now();
@@ -222,8 +233,8 @@ class Process : public IProcess {
                     return Result::Error("failed to read from pipe");
                 }
 
-                HANDLE wait_handles[] = {overlapped.hEvent, pi_.hProcess};
-                DWORD waitResult      = WaitForMultipleObjects(2, wait_handles, FALSE, timeout);
+                HANDLE wait_handles[] = {overlapped.hEvent, pi_.hProcess, stop_event_};
+                DWORD waitResult      = WaitForMultipleObjects(3, wait_handles, FALSE, timeout);
                 if (waitResult == WAIT_TIMEOUT) {
                     // what was read before the read was cancelled is taken by the next call
                     cancelRead(overlapped);
@@ -241,6 +252,14 @@ class Process : public IProcess {
 
                     LOG_FATAL_THREAD("Process handle signaled but process is still alive");
                     return Result::Error("wait failed");
+                }
+
+                if (waitResult == WAIT_OBJECT_0 + 2) {
+                    // interrupted, atomic::stop tells whether to stop
+                    cancelRead(overlapped);
+                    CloseHandle(overlapped.hEvent);
+                    if (takeLines(lines, last_word)) return Result::OK();
+                    continue;
                 }
 
                 if (waitResult != WAIT_OBJECT_0) {
@@ -443,7 +462,7 @@ class Process : public IProcess {
     // True if the process has been initialized
     bool is_initialized_ = false;
 
-    PROCESS_INFORMATION pi_;
+    PROCESS_INFORMATION pi_{};
     HANDLE job_ = NULL;
 
     const std::thread::id thread_id = std::this_thread::get_id();

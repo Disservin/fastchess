@@ -21,7 +21,8 @@ extern std::atomic_bool interrupted;
 struct ProcessInformation {
 #ifdef _WIN64
     HANDLE identifier;
-    HANDLE fd_write;
+    // wakes a thread that waits for output of the engine
+    HANDLE stop_event;
 #else
     int identifier;
     int fd_write;
@@ -32,19 +33,17 @@ struct ProcessInformation {
  * When we receive a SIGINT (Ctrl+C) we want to stop all processes gracefully,
  * we also want to do this as quick as possible and without having to wait for
  * any timeout limits.
- * The best and most reliable way to do this (I think) is if we use a "pipe to self" trick.
- * Self is however perhaps the wrong word, we will write to a nullterminator the file descriptor
- * which the engine process is polling/reading from, these calls are otherwise blocking and will
- * not return until they have received something.
+ * A thread that waits for output of an engine therefore also waits for a signal of ours: a pipe or an eventfd on
+ * POSIX, an event on Windows. It must not be the engine's own output pipe: writing to it blocks when it is full.
  * Approaches are described here:
  * https://stackoverflow.com/questions/43555398/correctly-processing-ctrl-c-when-using-poll A fancier approach is
  * described here, though lacks a windows counter part: https://mazzo.li/posts/stopping-linux-threads.html
  * At the end of the day, we want to make really sure we don't leave any processes hanging around (zombies).
  */
 
-// Write a nullterminator to all engine processes, such that blocking read calls return.
+// Wake all threads which wait for output of an engine, such that blocking read calls return.
 // This is used to stop the engines gracefully, afterwards we can check the stop flag.
-void writeToOpenPipes();
+void interruptReaders();
 
 // Forcefully stop all processes, which we spawned for the engines.
 void stopProcesses();

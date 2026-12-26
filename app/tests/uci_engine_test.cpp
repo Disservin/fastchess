@@ -28,7 +28,7 @@ namespace {
 TEST_CASE("Ignoring SIGPIPE allows broken engine pipes to be handled") {
     setCtrlCHandler();
 
-    struct sigaction action {};
+    struct sigaction action{};
     REQUIRE(sigaction(SIGPIPE, nullptr, &action) == 0);
     CHECK(action.sa_handler == SIG_IGN);
 }
@@ -694,6 +694,22 @@ TEST_SUITE("Uci Engine Communication Tests") {
         CHECK(contains("info string before exit"));
         CHECK(contains("last line without newline"));
         CHECK(contains("error output before exit"));
+    }
+
+    TEST_CASE("Interrupting the readers does not wait for an engine whose output is not read") {
+        engine::process::Process process;
+
+        process.setRealtimeLogging(false);
+
+        REQUIRE(process.init(".", std::string(path), "", "dummy").code == engine::process::Status::OK);
+        REQUIRE(process.writeInput("flood\n").code == engine::process::Status::OK);
+
+        // the engine fills its pipe
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+        const auto start = std::chrono::steady_clock::now();
+        interruptReaders();
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(1));
     }
 
     TEST_CASE("Lines written after the searchword in the same write are kept for the next read") {

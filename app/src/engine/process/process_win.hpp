@@ -89,14 +89,15 @@ class Process : public IProcess {
         }
 
         try {
-            STARTUPINFOA si = {};
-            si.cb           = sizeof(STARTUPINFOA);
-            si.hStdOutput   = hChildStdoutWrite;
-            si.hStdInput    = hChildStdinRead;
-            si.hStdError    = hChildStdoutWrite;
+            STARTUPINFOEXA si_ex = {};
+            STARTUPINFOA& si     = si_ex.StartupInfo;
+            si.cb                = sizeof(STARTUPINFOEXA);
+            si.hStdOutput        = hChildStdoutWrite;
+            si.hStdInput         = hChildStdinRead;
+            si.hStdError         = hChildStdoutWrite;
             si.dwFlags |= STARTF_USESTDHANDLES;
 
-            const bool started = createProcess(si);
+            const bool started = createProcess(si_ex);
 
             // Only the engine holds its ends of the pipes from now on: once it has ended, reading its output reports
             // the end, and writing to it fails instead of waiting for someone to read.
@@ -356,14 +357,35 @@ class Process : public IProcess {
         return false;
     }
 
-    [[nodiscard]] bool createProcess(STARTUPINFOA& si) {
+    [[nodiscard]] bool createProcess(STARTUPINFOEXA& si) {
+        // Without a list the engine inherits every inheritable handle, those of engines which other threads start at
+        // the same time included: their pipes would then stay open after they have ended.
+        std::array<HANDLE, 2> inherited = {si.StartupInfo.hStdInput, si.StartupInfo.hStdOutput};
+
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        std::vector<char> attributes(size);
+
+        si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+        if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size)) return false;
+
+        const bool success = UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                                       inherited.data(), sizeof(inherited), nullptr, nullptr) &&
+                             launch(si);
+
+        DeleteProcThreadAttributeList(si.lpAttributeList);
+
+        return success;
+    }
+
+    [[nodiscard]] bool launch(STARTUPINFOEXA& si) {
         // Unquoted, Windows splits the path at its spaces: "C:\My Engines\engine.exe" may start C:\My.exe, and the
         // engine gets "C:\My" as argv[0]. A path cannot contain '"', so one that starts with it is already quoted.
         const bool quoted = !command_.empty() && command_.front() == '"';
         const auto cmd    = fmt::format("{} {}", quoted ? command_ : fmt::format("\"{}\"", command_), args_);
 
         // suspended until it is in its job, so that nothing it starts escapes the job
-        constexpr DWORD flags = CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED;
+        constexpr DWORD flags = CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT;
 
         // The engine inherits the error mode: with these flags, an engine that is missing a DLL or crashes exits at
         // once, instead of waiting for someone to close a system error dialog. The error mode of fastchess itself is
@@ -383,7 +405,7 @@ class Process : public IProcess {
             flags,                                //
             nullptr,                              //
             wd_.empty() ? nullptr : wd_.c_str(),  //
-            &si,                                  //
+            &si.StartupInfo,                      //
             &pi_                                  //
         );
 

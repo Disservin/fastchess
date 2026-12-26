@@ -140,6 +140,10 @@ int main(int argc, char const* argv[]) {
                 return 1;
             }
 #endif
+        } else if (cmd == "stderr_within_line") {
+            cout << "bestmove " << flush;
+            cerr << "error output" << endl;
+            cout << "e2e4" << endl;
         } else if (cmd == "flood") {
             // write until nobody can read it anymore
             while (cout << "info string flood" << endl) {

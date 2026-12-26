@@ -95,6 +95,8 @@ class Stream {
         return Status::PENDING;
     }
 
+    [[nodiscard]] bool isOpen() const { return pipe_ != NULL; }
+
     [[nodiscard]] HANDLE event() const { return overlapped_.hEvent; }
 
     [[nodiscard]] LineBuffer& lines() { return lines_; }
@@ -125,11 +127,14 @@ class Stream {
 class Process : public IProcess {
     HANDLE hChildStdoutWrite = NULL;
     HANDLE hChildStdinRead   = NULL;
+    HANDLE hChildStderrWrite = NULL;
     HANDLE hChildStdinWrite  = NULL;
     // signaled by interruptReaders()
     HANDLE stop_event_ = NULL;
 
     Stream stdout_;
+    // only open when logging
+    Stream stderr_;
 
    public:
     ~Process() override {
@@ -168,6 +173,34 @@ class Process : public IProcess {
             return Result::Error("failed to create event for overlapped I/O");
         }
 
+        // stderr is only read when logging, it must not end up between the lines of stdout
+        if (Logger::should_log_) {
+            HANDLE hChildStderrRead = NULL;
+            if (!CreateOverlappedReadPipe(&hChildStderrRead, &hChildStderrWrite, &saAttr)) {
+                closesHandles();
+                return Result::Error("failed to create stderr pipe");
+            }
+
+            if (!stderr_.open(hChildStderrRead)) {
+                closesHandles();
+                return Result::Error("failed to create event for overlapped I/O");
+            }
+
+            if (!SetHandleInformation(hChildStderrRead, HANDLE_FLAG_INHERIT, 0)) {
+                closesHandles();
+                return Result::Error("failed to set stderr handle information");
+            }
+        } else {
+            const HANDLE nul = CreateFileA("NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &saAttr,
+                                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (nul == INVALID_HANDLE_VALUE) {
+                closesHandles();
+                return Result::Error("failed to open NUL");
+            }
+
+            hChildStderrWrite = nul;
+        }
+
         // Synchronous on both ends: writeInput() writes without an OVERLAPPED structure, which an overlapped handle
         // does not allow.
         if (!CreatePipe(&hChildStdinRead, &hChildStdinWrite, &saAttr, 0)) {
@@ -191,7 +224,7 @@ class Process : public IProcess {
             si.cb                = sizeof(STARTUPINFOEXA);
             si.hStdOutput        = hChildStdoutWrite;
             si.hStdInput         = hChildStdinRead;
-            si.hStdError         = hChildStdoutWrite;
+            si.hStdError         = hChildStderrWrite;
             si.dwFlags |= STARTF_USESTDHANDLES;
 
             const bool started = createProcess(si_ex);
@@ -199,6 +232,7 @@ class Process : public IProcess {
             // Only the engine holds its ends of the pipes from now on: once it has ended, reading its output reports
             // the end, and writing to it fails instead of waiting for someone to read.
             closeHandle(hChildStdoutWrite);
+            closeHandle(hChildStderrWrite);
             closeHandle(hChildStdinRead);
 
             if (started) {
@@ -214,7 +248,9 @@ class Process : public IProcess {
 
     void closesHandles() {
         stdout_.close();
+        stderr_.close();
         closeHandle(hChildStdoutWrite);
+        closeHandle(hChildStderrWrite);
         closeHandle(hChildStdinRead);
         closeHandle(hChildStdinWrite);
         closeHandle(stop_event_);
@@ -271,7 +307,10 @@ class Process : public IProcess {
         is_initialized_ = false;
     }
 
-    void setupRead() override { stdout_.lines().dropPartial(); }
+    void setupRead() override {
+        stdout_.lines().dropPartial();
+        stderr_.lines().dropPartial();
+    }
 
     // Read stdout until the line matches last_word or timeout is reached
     // 0 means no timeout
@@ -291,7 +330,7 @@ class Process : public IProcess {
         const auto timeout =
             threshold.count() == 0 ? INFINITE : static_cast<DWORD>((std::min)(threshold.count(), max_wait));
 
-        const HANDLE wait_handles[] = {stdout_.event(), pi_.hProcess, stop_event_};
+        const HANDLE wait_handles[] = {stdout_.event(), pi_.hProcess, stop_event_, stderr_.event()};
 
         while (true) {
             auto currentTime = std::chrono::steady_clock::now();
@@ -305,17 +344,30 @@ class Process : public IProcess {
                 return Result::Error("stop requested");
             }
 
-            const auto status = stdout_.read();
+            auto status = stdout_.read();
 
             if (status == Stream::Status::END) return outputEnded(lines);
             if (status == Stream::Status::ERR) return Result::Error("failed to read from pipe");
             if (status == Stream::Status::DATA && takeLines(lines, last_word)) return Result::OK();
 
+            if (status == Stream::Status::PENDING && stderr_.isOpen()) {
+                status = stderr_.read();
+
+                if (status == Stream::Status::DATA) {
+                    takeErrorLines(lines);
+                } else if (status != Stream::Status::PENDING) {
+                    // the engine may close its stderr and go on
+                    stderr_.close();
+                    status = Stream::Status::PENDING;
+                }
+            }
+
             // there may be more
             if (status == Stream::Status::DATA) continue;
 
-            switch (WaitForMultipleObjects(3, wait_handles, FALSE, timeout)) {
+            switch (WaitForMultipleObjects(stderr_.isOpen() ? 4 : 3, wait_handles, FALSE, timeout)) {
                 case WAIT_OBJECT_0:      // there is output
+                case WAIT_OBJECT_0 + 3:  // there is output on stderr
                 case WAIT_OBJECT_0 + 2:  // interrupted, atomic::stop tells whether to stop
                     break;
                 case WAIT_OBJECT_0 + 1:
@@ -367,6 +419,14 @@ class Process : public IProcess {
 
         if (stdout_.lines().takePartial(current_line_)) addLine(lines);
 
+        if (stderr_.isOpen()) {
+            do {
+                takeErrorLines(lines);
+            } while (stderr_.read() == Stream::Status::DATA);
+
+            if (stderr_.lines().takePartial(current_line_)) addLine(lines, Standard::ERR);
+        }
+
         return Result::Error("process terminated");
     }
 
@@ -382,10 +442,15 @@ class Process : public IProcess {
         return false;
     }
 
+    void takeErrorLines(std::vector<Line>& lines) {
+        while (stderr_.lines().next(current_line_)) addLine(lines, Standard::ERR);
+    }
+
     [[nodiscard]] bool createProcess(STARTUPINFOEXA& si) {
         // Without a list the engine inherits every inheritable handle, those of engines which other threads start at
         // the same time included: their pipes would then stay open after they have ended.
-        std::array<HANDLE, 2> inherited = {si.StartupInfo.hStdInput, si.StartupInfo.hStdOutput};
+        std::array<HANDLE, 3> inherited = {si.StartupInfo.hStdInput, si.StartupInfo.hStdOutput,
+                                           si.StartupInfo.hStdError};
 
         SIZE_T size = 0;
         InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
@@ -493,16 +558,16 @@ class Process : public IProcess {
                         log_name_, error);
     }
 
-    void addLine(std::vector<Line>& lines) const {
+    void addLine(std::vector<Line>& lines, Standard type = Standard::OUTPUT) const {
         const auto timestamp = Logger::should_log_ ? time::datetime_precise() : "";
 
-        lines.emplace_back(Line{current_line_, timestamp});
+        lines.emplace_back(Line{current_line_, timestamp, type});
 
         if (realtime_logging_) {
-            Logger::readFromEngine(current_line_, timestamp, log_name_, false, thread_id);
+            Logger::readFromEngine(current_line_, timestamp, log_name_, type == Standard::ERR, thread_id);
         }
 
-        if (line_callback_) line_callback_(current_line_);
+        if (line_callback_ && type == Standard::OUTPUT) line_callback_(current_line_);
     }
 
     // The working directory

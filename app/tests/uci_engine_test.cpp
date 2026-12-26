@@ -763,6 +763,37 @@ TEST_SUITE("Uci Engine Communication Tests") {
         CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(1));
     }
 
+    TEST_CASE("Output on stderr does not end up in a line of stdout") {
+        const bool should_log = Logger::should_log_;
+
+        for (const bool log : {false, true}) {
+            Logger::should_log_ = log;
+
+            engine::process::Process process;
+            std::vector<engine::process::Line> output;
+
+            process.setRealtimeLogging(false);
+
+            CHECK(process.init(".", std::string(path), "", "dummy").code == engine::process::Status::OK);
+            CHECK(process.writeInput("stderr_within_line\n").code == engine::process::Status::OK);
+            CHECK(process.readOutput(output, "bestmove", std::chrono::milliseconds(5000)).code ==
+                  engine::process::Status::OK);
+
+            CHECK(std::any_of(output.begin(), output.end(), [](const auto& l) {
+                return l.line == "bestmove e2e4" && l.std == engine::process::Standard::OUTPUT;
+            }));
+
+            // when it is not logged, stderr is not read at all
+            for (const auto& line : output) {
+                if (line.line == "error output") CHECK((log && line.std == engine::process::Standard::ERR));
+            }
+
+            CHECK(process.writeInput("quit\n").code == engine::process::Status::OK);
+        }
+
+        Logger::should_log_ = should_log;
+    }
+
     TEST_CASE("Lines written after the searchword in the same write are kept for the next read") {
         engine::process::Process process;
         std::vector<engine::process::Line> output;

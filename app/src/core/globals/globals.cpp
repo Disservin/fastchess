@@ -73,6 +73,11 @@ BOOL WINAPI handler(DWORD signal) {
         case CTRL_CLOSE_EVENT:
         case CTRL_LOGOFF_EVENT:
         case CTRL_SHUTDOWN_EVENT:
+            consoleHandlerAction();
+            // Windows ends the process as soon as this returns, or after a few seconds. The handler has a thread of its
+            // own: keep it waiting, so that the main thread can save the results and exit.
+            Sleep(INFINITE);
+            break;
         case CTRL_C_EVENT:
         case CTRL_BREAK_EVENT:
             consoleHandlerAction();

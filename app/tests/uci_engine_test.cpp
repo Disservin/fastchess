@@ -649,6 +649,26 @@ TEST_SUITE("Uci Engine Communication Tests") {
         CHECK(process.writeInput(std::string(100000, 'x') + "\n").code == engine::process::Status::ERR);
     }
 
+    TEST_CASE("An engine that exits with STILL_ACTIVE has ended") {
+        const auto start = std::chrono::steady_clock::now();
+
+        {
+            engine::process::Process process;
+            std::vector<engine::process::Line> output;
+
+            process.setRealtimeLogging(false);
+
+            REQUIRE(process.init(".", std::string(path), "", "dummy").code == engine::process::Status::OK);
+            REQUIRE(process.writeInput("exit_still_active\n").code == engine::process::Status::OK);
+            CHECK(process.readOutput(output, "bestmove", std::chrono::milliseconds(5000)).code ==
+                  engine::process::Status::ERR);
+            CHECK(process.alive().code == engine::process::Status::ERR);
+        }
+
+        // it is not waited for either
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+    }
+
     TEST_CASE("Engines do not show system error dialogs") {
         const UINT error_mode = GetErrorMode();
 

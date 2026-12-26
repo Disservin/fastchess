@@ -126,11 +126,9 @@ class Process : public IProcess {
     [[nodiscard]] Result alive() noexcept override {
         assert(is_initialized_);
 
-        DWORD exitCode = 0;
-
-        return GetExitCodeProcess(pi_.hProcess, &exitCode) && exitCode == STILL_ACTIVE
-                   ? Result::OK()
-                   : Result::Error("process terminated");
+        // not GetExitCodeProcess(): an engine may exit with STILL_ACTIVE (259)
+        return WaitForSingleObject(pi_.hProcess, 0) == WAIT_TIMEOUT ? Result::OK()
+                                                                    : Result::Error("process terminated");
     }
 
     bool setAffinity(const std::vector<int>& cpus) noexcept override {
@@ -150,28 +148,17 @@ class Process : public IProcess {
             return;
         }
 
-        DWORD exitCode        = 0;
-        const auto start_time = std::chrono::steady_clock::now();
-
         // give the process time to die gracefully
-        while (std::chrono::steady_clock::now() - start_time < IProcess::kill_timeout) {
-            GetExitCodeProcess(pi_.hProcess, &exitCode);
+        constexpr auto kill_timeout_ms = std::chrono::duration_cast<std::chrono::milliseconds>(kill_timeout).count();
 
-            if (exitCode != STILL_ACTIVE) {
-                // Process has terminated
-                break;
-            }
-
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
-
-        if (exitCode == STILL_ACTIVE) {
+        if (WaitForSingleObject(pi_.hProcess, static_cast<DWORD>(kill_timeout_ms)) == WAIT_TIMEOUT) {
             LOG_TRACE_THREAD("Force terminating process with pid: {}", pi_.hProcess);
             // the job takes the processes the engine started with it
             if (!job_ || !TerminateJobObject(job_, 1)) TerminateProcess(pi_.hProcess, 1);
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            GetExitCodeProcess(pi_.hProcess, &exitCode);
+            WaitForSingleObject(pi_.hProcess, 1000);
         } else {
+            DWORD exitCode = 0;
+            GetExitCodeProcess(pi_.hProcess, &exitCode);
             LOG_TRACE_THREAD("Process with pid: {} terminated with status: {}", pi_.hProcess, exitCode);
         }
 

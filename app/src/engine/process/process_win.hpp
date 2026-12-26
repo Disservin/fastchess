@@ -27,16 +27,109 @@ extern util::ThreadVector<ProcessInformation> process_list;
 
 namespace engine::process {
 
-class Process : public IProcess {
-    constexpr static int buffer_size = 4096;
+// The read end of a pipe the engine writes to.
+//
+// One read is kept pending, also between calls: waiting for output costs a ReadFile and a wait, nothing has to be set
+// up or cancelled for each read.
+class Stream {
+   public:
+    enum class Status { DATA, PENDING, END, ERR };
 
-    HANDLE hChildStdoutRead  = NULL;
+    Stream() = default;
+    ~Stream() { close(); }
+
+    Stream(const Stream&)            = delete;
+    Stream& operator=(const Stream&) = delete;
+
+    // Takes ownership of the handle, which has to be opened for overlapped I/O.
+    [[nodiscard]] bool open(HANDLE pipe) {
+        close();
+
+        pipe_              = pipe;
+        overlapped_        = {};
+        overlapped_.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+        lines_.clear();
+
+        return overlapped_.hEvent != NULL;
+    }
+
+    void close() {
+        // Windows writes to buffer_ and overlapped_ until the read has ended
+        if (pending_) {
+            DWORD bytes_read = 0;
+            CancelIoEx(pipe_, &overlapped_);
+            GetOverlappedResult(pipe_, &overlapped_, &bytes_read, TRUE);
+            pending_ = false;
+        }
+
+        if (pipe_) CloseHandle(pipe_);
+        if (overlapped_.hEvent) CloseHandle(overlapped_.hEvent);
+
+        pipe_              = NULL;
+        overlapped_.hEvent = NULL;
+    }
+
+    // Moves what is in the pipe into the line buffer, without waiting. If there is nothing yet, event() is signaled
+    // once read() is worth calling again.
+    [[nodiscard]] Status read() {
+        DWORD bytes_read = 0;
+
+        if (pending_) {
+            if (!HasOverlappedIoCompleted(&overlapped_)) return Status::PENDING;
+
+            pending_ = false;
+
+            if (GetOverlappedResult(pipe_, &overlapped_, &bytes_read, FALSE)) return append(bytes_read);
+
+            // The read is cancelled when the thread that started it exits, nothing was read then: start another one.
+            if (GetLastError() != ERROR_OPERATION_ABORTED) return failed();
+        }
+
+        if (ReadFile(pipe_, buffer_.data(), static_cast<DWORD>(buffer_.size()), &bytes_read, &overlapped_)) {
+            return append(bytes_read);
+        }
+
+        if (GetLastError() != ERROR_IO_PENDING) return failed();
+
+        pending_ = true;
+        return Status::PENDING;
+    }
+
+    [[nodiscard]] HANDLE event() const { return overlapped_.hEvent; }
+
+    [[nodiscard]] LineBuffer& lines() { return lines_; }
+
+   private:
+    [[nodiscard]] Status append(DWORD bytes_read) {
+        lines_.append({buffer_.data(), bytes_read});
+        return Status::DATA;
+    }
+
+    [[nodiscard]] static Status failed() {
+        const DWORD error = GetLastError();
+        if (error == ERROR_BROKEN_PIPE) return Status::END;
+
+        LOG_FATAL_THREAD("Failed to read from pipe (error {})", error);
+        return Status::ERR;
+    }
+
+    HANDLE pipe_ = NULL;
+    OVERLAPPED overlapped_{};
+    bool pending_ = false;
+
+    std::array<char, 4096> buffer_;
+    // What was read from the engine and not taken out yet
+    LineBuffer lines_{"\r\n"};
+};
+
+class Process : public IProcess {
     HANDLE hChildStdoutWrite = NULL;
     HANDLE hChildStdinRead   = NULL;
     HANDLE hChildStdinWrite  = NULL;
     // signaled by interruptReaders()
     HANDLE stop_event_ = NULL;
-    std::array<char, buffer_size> buffer;
+
+    Stream stdout_;
 
    public:
     ~Process() override {
@@ -54,8 +147,6 @@ class Process : public IProcess {
         current_line_.reserve(300);
         pi_ = PROCESS_INFORMATION{};
 
-        output_.clear();
-
         stop_event_ = CreateEvent(NULL, FALSE, FALSE, NULL);
         if (!stop_event_) {
             return Result::Error("failed to create stop event");
@@ -66,9 +157,15 @@ class Process : public IProcess {
         saAttr.bInheritHandle       = TRUE;
         saAttr.lpSecurityDescriptor = NULL;
 
+        HANDLE hChildStdoutRead = NULL;
         if (!CreateOverlappedReadPipe(&hChildStdoutRead, &hChildStdoutWrite, &saAttr)) {
             closesHandles();
             return Result::Error("failed to create stdout pipe");
+        }
+
+        if (!stdout_.open(hChildStdoutRead)) {
+            closesHandles();
+            return Result::Error("failed to create event for overlapped I/O");
         }
 
         // Synchronous on both ends: writeInput() writes without an OVERLAPPED structure, which an overlapped handle
@@ -116,7 +213,7 @@ class Process : public IProcess {
     }
 
     void closesHandles() {
-        closeHandle(hChildStdoutRead);
+        stdout_.close();
         closeHandle(hChildStdoutWrite);
         closeHandle(hChildStdinRead);
         closeHandle(hChildStdinWrite);
@@ -174,7 +271,7 @@ class Process : public IProcess {
         is_initialized_ = false;
     }
 
-    void setupRead() override { output_.dropPartial(); }
+    void setupRead() override { stdout_.lines().dropPartial(); }
 
     // Read stdout until the line matches last_word or timeout is reached
     // 0 means no timeout
@@ -194,6 +291,8 @@ class Process : public IProcess {
         const auto timeout =
             threshold.count() == 0 ? INFINITE : static_cast<DWORD>((std::min)(threshold.count(), max_wait));
 
+        const HANDLE wait_handles[] = {stdout_.event(), pi_.hProcess, stop_event_};
+
         while (true) {
             auto currentTime = std::chrono::steady_clock::now();
             auto elapsedMs   = std::chrono::duration_cast<std::chrono::milliseconds>(currentTime - startTime).count();
@@ -206,77 +305,28 @@ class Process : public IProcess {
                 return Result::Error("stop requested");
             }
 
-            DWORD bytesRead;
-            OVERLAPPED overlapped = {};
-            overlapped.hEvent     = CreateEvent(NULL, TRUE, FALSE, NULL);
+            const auto status = stdout_.read();
 
-            if (!overlapped.hEvent) {
-                LOG_FATAL_THREAD("Failed to create event for overlapped I/O");
-                return Result::Error("failed to create event for overlapped I/O");
-            }
+            if (status == Stream::Status::END) return outputEnded(lines);
+            if (status == Stream::Status::ERR) return Result::Error("failed to read from pipe");
+            if (status == Stream::Status::DATA && takeLines(lines, last_word)) return Result::OK();
 
-            if (!ReadFile(hChildStdoutRead, buffer.data(), buffer.size(), &bytesRead, &overlapped)) {
-                if (const DWORD error = GetLastError(); error != ERROR_IO_PENDING) {
-                    CloseHandle(overlapped.hEvent);
-                    return readFailed(lines, error);
-                }
+            // there may be more
+            if (status == Stream::Status::DATA) continue;
 
-                HANDLE wait_handles[] = {overlapped.hEvent, pi_.hProcess, stop_event_};
-                DWORD waitResult      = WaitForMultipleObjects(3, wait_handles, FALSE, timeout);
-                if (waitResult == WAIT_TIMEOUT) {
-                    // what was read before the read was cancelled is taken by the next call
-                    cancelRead(overlapped);
-                    CloseHandle(overlapped.hEvent);
-                    return Result{Status::TIMEOUT, "timeout"};
-                }
-
-                if (waitResult == WAIT_OBJECT_0 + 1) {
-                    cancelRead(overlapped);
-                    CloseHandle(overlapped.hEvent);
-
-                    if (!alive()) {
-                        return processTerminated(lines);
-                    }
-
-                    LOG_FATAL_THREAD("Process handle signaled but process is still alive");
-                    return Result::Error("wait failed");
-                }
-
-                if (waitResult == WAIT_OBJECT_0 + 2) {
-                    // interrupted, atomic::stop tells whether to stop
-                    cancelRead(overlapped);
-                    CloseHandle(overlapped.hEvent);
-                    if (takeLines(lines, last_word)) return Result::OK();
-                    continue;
-                }
-
-                if (waitResult != WAIT_OBJECT_0) {
-                    cancelRead(overlapped);
-                    CloseHandle(overlapped.hEvent);
-                    LOG_FATAL_THREAD("Wait failed");
-                    return Result::Error("wait failed");
-                }
-
-                if (!GetOverlappedResult(hChildStdoutRead, &overlapped, &bytesRead, FALSE)) {
-                    const DWORD error = GetLastError();
-                    CloseHandle(overlapped.hEvent);
-                    return readFailed(lines, error);
-                }
-            }
-
-            CloseHandle(overlapped.hEvent);
-
-            if (bytesRead == 0) {
-                if (!alive()) {
+            switch (WaitForMultipleObjects(3, wait_handles, FALSE, timeout)) {
+                case WAIT_OBJECT_0:      // there is output
+                case WAIT_OBJECT_0 + 2:  // interrupted, atomic::stop tells whether to stop
+                    break;
+                case WAIT_OBJECT_0 + 1:
+                    // a process started by the engine may keep the pipe open, so this is not always seen as its end
                     return processTerminated(lines);
-                }
-
-                continue;
+                case WAIT_TIMEOUT:
+                    return Result{Status::TIMEOUT, "timeout"};
+                default:
+                    LOG_FATAL_THREAD("Wait failed (error {})", GetLastError());
+                    return Result::Error("wait failed");
             }
-
-            output_.append({buffer.data(), bytesRead});
-
-            if (takeLines(lines, last_word)) return Result::OK();
         }
     }
 
@@ -299,13 +349,8 @@ class Process : public IProcess {
         handle = NULL;
     }
 
-    // Reading failed, usually because the engine has ended and with it the pipe.
-    Result readFailed(std::vector<Line>& lines, DWORD error) {
-        if (error != ERROR_BROKEN_PIPE) {
-            LOG_FATAL_THREAD("Failed to read from pipe (error {})", error);
-            return Result::Error("failed to read from pipe");
-        }
-
+    // The engine closed its output, usually because it has ended.
+    Result outputEnded(std::vector<Line>& lines) {
         // The handles of a process are closed shortly before it counts as ended, wait for alive() to agree. An engine
         // that closed its output but still runs is of no use either.
         WaitForSingleObject(pi_.hProcess, 1000);
@@ -315,27 +360,20 @@ class Process : public IProcess {
 
     // The engine has exited, a last line without a newline is still part of its output.
     Result processTerminated(std::vector<Line>& lines) {
-        (void)takeLines(lines, "");
-        if (output_.takePartial(current_line_)) addLine(lines);
+        // what it wrote before is already in the pipe, nothing is awaited
+        do {
+            (void)takeLines(lines, "");
+        } while (stdout_.read() == Stream::Status::DATA);
+
+        if (stdout_.lines().takePartial(current_line_)) addLine(lines);
 
         return Result::Error("process terminated");
     }
 
-    // Cancels a pending read and waits until it has ended, keeping what it read before.
-    // Until then Windows may still write to buffer and to overlapped, which lives on the stack of readOutput().
-    void cancelRead(OVERLAPPED& overlapped) {
-        CancelIoEx(hChildStdoutRead, &overlapped);
-
-        DWORD bytes_read = 0;
-        if (GetOverlappedResult(hChildStdoutRead, &overlapped, &bytes_read, TRUE) && bytes_read > 0) {
-            output_.append({buffer.data(), bytes_read});
-        }
-    }
-
-    // Takes the complete lines out of output_, up to the first one starting with searchword. Returns true if it was
-    // found, the lines after it stay for the next call.
+    // Takes the complete lines out of the line buffer, up to the first one starting with searchword. Returns true if it
+    // was found, the lines after it stay for the next call.
     [[nodiscard]] bool takeLines(std::vector<Line>& lines, std::string_view searchword) {
-        while (output_.next(current_line_)) {
+        while (stdout_.lines().next(current_line_)) {
             addLine(lines);
 
             if (!searchword.empty() && current_line_.rfind(searchword, 0) == 0) return true;
@@ -475,9 +513,7 @@ class Process : public IProcess {
     std::string args_;
     // The name in the log file
     std::string log_name_;
-    // What was read from the engine and not taken out yet
-    LineBuffer output_{"\r\n"};
-    // The line taken out of output_ last, avoids reallocations
+    // The line taken out of the line buffer last, avoids reallocations
     std::string current_line_;
 
     // True if the process has been initialized

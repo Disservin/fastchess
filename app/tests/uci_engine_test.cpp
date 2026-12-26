@@ -728,6 +728,25 @@ TEST_SUITE("Uci Engine Communication Tests") {
         CHECK(contains("error output before exit"));
     }
 
+    TEST_CASE("An engine can be read by another thread after the one that read it has exited") {
+        engine::process::Process process;
+        std::vector<engine::process::Line> output;
+
+        process.setRealtimeLogging(false);
+
+        REQUIRE(process.init(".", std::string(path), "", "dummy").code == engine::process::Status::OK);
+
+        auto code = engine::process::Status::NONE;
+        std::thread([&] { code = process.readOutput(output, "readyok", std::chrono::milliseconds(50)).code; }).join();
+        CHECK(code == engine::process::Status::TIMEOUT);
+
+        REQUIRE(process.writeInput("isready\n").code == engine::process::Status::OK);
+        CHECK(process.readOutput(output, "readyok", std::chrono::milliseconds(5000)).code ==
+              engine::process::Status::OK);
+
+        CHECK(process.writeInput("quit\n").code == engine::process::Status::OK);
+    }
+
     TEST_CASE("Interrupting the readers does not wait for an engine whose output is not read") {
         engine::process::Process process;
 

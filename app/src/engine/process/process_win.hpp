@@ -59,7 +59,7 @@ class Process : public IProcess {
         saAttr.bInheritHandle       = TRUE;
         saAttr.lpSecurityDescriptor = NULL;
 
-        if (!CreatePipeEx(&hChildStdoutRead, &hChildStdoutWrite, &saAttr, ChildEnd::Write)) {
+        if (!CreateOverlappedReadPipe(&hChildStdoutRead, &hChildStdoutWrite, &saAttr)) {
             return Result::Error("failed to create stdout pipe");
         }
 

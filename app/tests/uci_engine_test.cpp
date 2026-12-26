@@ -637,6 +637,18 @@ TEST_SUITE("Uci Engine Communication Tests") {
         CloseHandle(child);
     }
 
+    TEST_CASE("Writing to an engine that exits without reading it fails") {
+        engine::process::Process process;
+
+        process.setRealtimeLogging(false);
+
+        REQUIRE(process.init(".", std::string(path), "", "dummy").code == engine::process::Status::OK);
+        REQUIRE(process.writeInput("exit_unread\n").code == engine::process::Status::OK);
+
+        // more than fits in the pipe, the write waits until the engine is gone
+        CHECK(process.writeInput(std::string(100000, 'x') + "\n").code == engine::process::Status::ERR);
+    }
+
     TEST_CASE("Engines do not show system error dialogs") {
         const UINT error_mode = GetErrorMode();
 

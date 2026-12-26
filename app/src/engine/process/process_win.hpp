@@ -67,14 +67,14 @@ class Process : public IProcess {
         saAttr.lpSecurityDescriptor = NULL;
 
         if (!CreateOverlappedReadPipe(&hChildStdoutRead, &hChildStdoutWrite, &saAttr)) {
+            closesHandles();
             return Result::Error("failed to create stdout pipe");
         }
 
         // Synchronous on both ends: writeInput() writes without an OVERLAPPED structure, which an overlapped handle
         // does not allow.
         if (!CreatePipe(&hChildStdinRead, &hChildStdinWrite, &saAttr, 0)) {
-            CloseHandle(hChildStdoutRead);
-            CloseHandle(hChildStdoutWrite);
+            closesHandles();
             return Result::Error("failed to create stdin pipe");
         }
 
@@ -96,7 +96,14 @@ class Process : public IProcess {
             si.hStdError    = hChildStdoutWrite;
             si.dwFlags |= STARTF_USESTDHANDLES;
 
-            if (createProcess(si)) {
+            const bool started = createProcess(si);
+
+            // Only the engine holds its ends of the pipes from now on: once it has ended, reading its output reports
+            // the end, and writing to it fails instead of waiting for someone to read.
+            closeHandle(hChildStdoutWrite);
+            closeHandle(hChildStdinRead);
+
+            if (started) {
                 process_list.push(ProcessInformation{pi_.hProcess, stop_event_});
                 return Result::OK();
             }
@@ -108,12 +115,11 @@ class Process : public IProcess {
     }
 
     void closesHandles() {
-        if (hChildStdoutRead) CloseHandle(hChildStdoutRead);
-        if (hChildStdoutWrite) CloseHandle(hChildStdoutWrite);
-        if (hChildStdinRead) CloseHandle(hChildStdinRead);
-        if (hChildStdinWrite) CloseHandle(hChildStdinWrite);
-        if (stop_event_) CloseHandle(stop_event_);
-        hChildStdoutRead = hChildStdoutWrite = hChildStdinRead = hChildStdinWrite = stop_event_ = NULL;
+        closeHandle(hChildStdoutRead);
+        closeHandle(hChildStdoutWrite);
+        closeHandle(hChildStdinRead);
+        closeHandle(hChildStdinWrite);
+        closeHandle(stop_event_);
     }
 
     [[nodiscard]] Result alive() noexcept override {
@@ -222,15 +228,9 @@ class Process : public IProcess {
             }
 
             if (!ReadFile(hChildStdoutRead, buffer.data(), buffer.size(), &bytesRead, &overlapped)) {
-                if (GetLastError() != ERROR_IO_PENDING) {
+                if (const DWORD error = GetLastError(); error != ERROR_IO_PENDING) {
                     CloseHandle(overlapped.hEvent);
-
-                    if (!alive()) {
-                        return processTerminated(lines);
-                    }
-
-                    LOG_FATAL_THREAD("Failed to read from pipe");
-                    return Result::Error("failed to read from pipe");
+                    return readFailed(lines, error);
                 }
 
                 HANDLE wait_handles[] = {overlapped.hEvent, pi_.hProcess, stop_event_};
@@ -270,14 +270,9 @@ class Process : public IProcess {
                 }
 
                 if (!GetOverlappedResult(hChildStdoutRead, &overlapped, &bytesRead, FALSE)) {
+                    const DWORD error = GetLastError();
                     CloseHandle(overlapped.hEvent);
-
-                    if (!alive()) {
-                        return processTerminated(lines);
-                    }
-
-                    LOG_FATAL_THREAD("Failed to get overlapped result");
-                    return Result::Error("failed to get overlapped result");
+                    return readFailed(lines, error);
                 }
             }
 
@@ -311,6 +306,25 @@ class Process : public IProcess {
     }
 
    private:
+    static void closeHandle(HANDLE& handle) {
+        if (handle) CloseHandle(handle);
+        handle = NULL;
+    }
+
+    // Reading failed, usually because the engine has ended and with it the pipe.
+    Result readFailed(std::vector<Line>& lines, DWORD error) {
+        if (error != ERROR_BROKEN_PIPE) {
+            LOG_FATAL_THREAD("Failed to read from pipe (error {})", error);
+            return Result::Error("failed to read from pipe");
+        }
+
+        // The handles of a process are closed shortly before it counts as ended, wait for alive() to agree. An engine
+        // that closed its output but still runs is of no use either.
+        WaitForSingleObject(pi_.hProcess, 1000);
+
+        return processTerminated(lines);
+    }
+
     // The engine has exited, a last line without a newline is still part of its output.
     Result processTerminated(std::vector<Line>& lines) {
         (void)takeLines(lines, "");
@@ -320,9 +334,7 @@ class Process : public IProcess {
     }
 
     // Cancels a pending read and waits until it has ended, keeping what it read before.
-    // Until then Windows may still write to buffer and to overlapped, which lives on the stack of readOutput():
-    // the parent keeps a handle to the write end of the pipe, so the read only ends when it is cancelled, at the
-    // latest when terminate() closes the pipe, long after readOutput() has returned.
+    // Until then Windows may still write to buffer and to overlapped, which lives on the stack of readOutput().
     void cancelRead(OVERLAPPED& overlapped) {
         CancelIoEx(hChildStdoutRead, &overlapped);
 

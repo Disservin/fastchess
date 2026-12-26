@@ -117,6 +117,10 @@ int main(int argc, char const* argv[]) {
             } else {
                 cout << "child failed" << endl;
             }
+        } else if (cmd == "exit_unread") {
+            // exit without reading the input that follows
+            Sleep(500);
+            return 0;
         } else if (cmd == "error_mode") {
             cout << "error_mode " << GetErrorMode() << endl;
         } else if (cmd == "overlapped_read") {

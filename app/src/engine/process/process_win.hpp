@@ -63,7 +63,9 @@ class Process : public IProcess {
             return Result::Error("failed to create stdout pipe");
         }
 
-        if (!CreatePipeEx(&hChildStdinRead, &hChildStdinWrite, &saAttr, ChildEnd::Read)) {
+        // Synchronous on both ends: writeInput() writes without an OVERLAPPED structure, which an overlapped handle
+        // does not allow.
+        if (!CreatePipe(&hChildStdinRead, &hChildStdinWrite, &saAttr, 0)) {
             CloseHandle(hChildStdoutRead);
             CloseHandle(hChildStdoutWrite);
             return Result::Error("failed to create stdin pipe");

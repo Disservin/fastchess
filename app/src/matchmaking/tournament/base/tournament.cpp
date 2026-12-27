@@ -240,47 +240,27 @@ void BaseTournament::saveJson() {
 
     const auto& config = *config::TournamentConfig;
 
-    const auto merged_results = [this]() {
-        stats_map map;
+    const auto& engines = *config::EngineConfigs;
 
-        std::vector<PlayerPairKey> engine_names;
+    // the results of each pair of engines, regardless of who was the first one
+    stats_map merged_results;
 
-        for (const auto& engine : *config::EngineConfigs) {
-            const auto engine_name = engine.name;
-
-            for (const auto& opponent : *config::EngineConfigs) {
-                const auto opponent_name = opponent.name;
-
-                if (engine_name == opponent_name) continue;
-
-                const auto check = [&engine_name, &opponent_name](const auto& pair) {
-                    return PlayerPairKey(engine_name, opponent_name) == pair ||
-                           PlayerPairKey(opponent_name, engine_name) == pair;
-                };
-
-                if (std::find_if(engine_names.begin(), engine_names.end(), check) != engine_names.end()) {
-                    continue;
-                }
-
-                const auto stats                  = scoreboard_.getStats(engine_name, opponent_name);
-                map[{engine_name, opponent_name}] = stats;
-                engine_names.emplace_back(engine_name, opponent_name);
-            }
+    for (std::size_t i = 0; i < engines.size(); i++) {
+        for (std::size_t j = i + 1; j < engines.size(); j++) {
+            merged_results[{engines[i].name, engines[j].name}] = scoreboard_.getStats(engines[i].name, engines[j].name);
         }
-
-        return map;
-    };
+    }
 
     nlohmann::ordered_json jsonfile = config;
-    jsonfile["engines"]             = *config::EngineConfigs;
-    jsonfile["stats"]               = merged_results();
+    jsonfile["engines"]             = engines;
+    jsonfile["stats"]               = merged_results;
 
     std::ofstream file(config.config_name);
     // Names and paths that are not valid UTF-8 (a command line in a legacy code page) are written with U+FFFD
     // rather than throwing.
     file << jsonfile.dump(4, ' ', false, nlohmann::ordered_json::error_handler_t::replace) << std::endl;
 
-    LOG_TRACE("Saved results to.");
+    LOG_TRACE("Saved results to {}.", config.config_name);
 }
 
 std::optional<std::vector<int>>& BaseTournament::getThreadCpus() {

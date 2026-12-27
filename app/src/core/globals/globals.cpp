@@ -51,8 +51,9 @@ void stopProcesses() {
         // the handle belongs to the engine's Process, which closes it
         TerminateProcess(process.identifier, 1);
 #else
-        kill(process.identifier, SIGINT);
-        kill(process.identifier, SIGKILL);
+        // an engine leads a process group, which the processes it started belong to
+        kill(-process.identifier, SIGINT);
+        kill(-process.identifier, SIGKILL);
 #endif
     }
 

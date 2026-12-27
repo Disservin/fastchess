@@ -165,7 +165,6 @@ class Process : public IProcess {
 
         is_initalized_ = true;
         startup_error_ = false;
-        exit_code_.reset();
 
 #    ifdef NO_POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR
         command_ = getPath(wd_, command_);
@@ -216,14 +215,7 @@ class Process : public IProcess {
     Result alive() noexcept override {
         assert(is_initalized_);
 
-        // The status can only be collected once, and the pid may belong to another process after that.
-        if (exit_code_.has_value()) return Result::Error("process terminated");
-
-        int status    = 0;
-        const pid_t r = waitpid(process_pid_, &status, WNOHANG);
-        if (r != 0) exit_code_ = status;
-
-        return (r == 0) ? Result::OK() : Result::Error("process terminated");
+        return state() == State::RUNNING ? Result::OK() : Result::Error("process terminated");
     }
 
     bool setAffinity(const std::vector<int>& cpus) noexcept override {
@@ -250,13 +242,7 @@ class Process : public IProcess {
         // an engine that waits for either would only end once it is killed.
         closePipes();
 
-        int status = 0;
-        if (exit_code_.has_value()) {
-            status = *exit_code_;
-        } else {
-            status     = wait_with_timeout_or_kill();
-            exit_code_ = status;
-        }
+        const int status = wait_and_kill_group();
 
         // log the status of the process
         Logger::readFromEngine(signalToString(status), time::datetime_precise(), log_name_, true);
@@ -301,7 +287,20 @@ class Process : public IProcess {
             // We prefer to use poll instead of select because
             // poll is more efficient and select has a filedescriptor limit of 1024
             // which can be a problem when running with a high concurrency
-            const int ready = poll(fds.data(), static_cast<nfds_t>(fds_count), poll_timeout_ms);
+            int ready     = 0;
+            int remaining = poll_timeout_ms;
+
+            // A process started by the engine may keep the pipe open, so the end of the engine is not always seen as
+            // its end. Look for it only while there is no output, to not spend any time on it when there is.
+            do {
+                const int wait = remaining < 0 ? idle_check_ms : (std::min)(remaining, idle_check_ms);
+
+                ready = poll(fds.data(), static_cast<nfds_t>(fds_count), wait);
+                if (ready != 0) break;
+
+                if (remaining > 0) remaining -= wait;
+                if (!alive()) return engine_ended(lines, "process terminated");
+            } while (remaining != 0);
 
             if (ready == -1) return Result::Error("poll failed");
             if (ready == 0) {
@@ -479,30 +478,45 @@ class Process : public IProcess {
         return Result::OK();
     }
 
-    int wait_with_timeout_or_kill() {
-        int status = 0;
+    // How long there has to be no output before looking whether the engine has exited.
+    static constexpr int idle_check_ms = 1000;
 
+    enum class State { RUNNING, EXITED, GONE };
+
+    // Leaves the exit status to be collected: until it is, neither the pid nor the process group can belong to another
+    // process. GONE if there is no such child.
+    [[nodiscard]] State state() const noexcept {
+        siginfo_t info{};
+        if (waitid(P_PID, static_cast<id_t>(process_pid_), &info, WEXITED | WNOHANG | WNOWAIT) != 0) return State::GONE;
+        return info.si_pid == 0 ? State::RUNNING : State::EXITED;
+    }
+
+    // Gives the engine time to exit, then ends whatever is left of it and of the processes it started.
+    int wait_and_kill_group() {
         const auto start = std::chrono::steady_clock::now();
-        pid_t pid        = 0;
 
         // most engines exit at once, look often at first and then less and less
         constexpr std::chrono::milliseconds max_delay{100};
         std::chrono::milliseconds delay{1};
 
-        while (std::chrono::steady_clock::now() - start < IProcess::kill_timeout) {
-            pid = waitpid(process_pid_, &status, WNOHANG);
-            if (pid != 0) break;  // >0 exited, <0 error
+        auto current = state();
+        while (current == State::RUNNING && std::chrono::steady_clock::now() - start < IProcess::kill_timeout) {
             std::this_thread::sleep_for(delay);
-            delay = (std::min)(delay * 2, max_delay);
+            delay   = (std::min)(delay * 2, max_delay);
+            current = state();
         }
 
-        if (pid == 0) {
-            LOG_TRACE_THREAD("Force terminating process with pid: {} {}", process_pid_, status);
-            kill(process_pid_, SIGKILL);
-            waitpid(process_pid_, &status, 0);
-        } else {
-            LOG_TRACE_THREAD("Process with pid: {} terminated with status: {}", process_pid_, status);
+        int status = 0;
+        // the pid may already belong to another process
+        if (current == State::GONE) return status;
+
+        if (current == State::RUNNING) LOG_TRACE_THREAD("Force terminating process with pid: {}", process_pid_);
+
+        kill(-process_pid_, SIGKILL);
+        while (waitpid(process_pid_, &status, 0) == -1 && errno == EINTR) {
         }
+
+        LOG_TRACE_THREAD("Process with pid: {} terminated with status: {}", process_pid_, status);
 
         return status;
     }
@@ -555,8 +569,6 @@ class Process : public IProcess {
     Pipe in_pipe_, out_pipe_, err_pipe_;
 
     InterruptSignaler interrupt_{};
-
-    std::optional<int> exit_code_;
 };
 
 }  // namespace engine::process

@@ -120,6 +120,60 @@ TEST_SUITE("Engine Process") {
         CHECK(getpgid(pid) != getpgrp());
     }
 
+    TEST_CASE("The end of an engine is seen while a process it started keeps its output open") {
+        engine::process::Process process;
+        process.setRealtimeLogging(false);
+        REQUIRE(process.init("", "sh", "-c \"echo last; sleep 60 & exit 3\"", "sh").code ==
+                engine::process::Status::OK);
+
+        // without a timeout, this would otherwise wait for the sleep
+        std::vector<engine::process::Line> lines;
+        const auto start = std::chrono::steady_clock::now();
+        CHECK(process.readOutput(lines, "bestmove", std::chrono::milliseconds(0)).code == engine::process::Status::ERR);
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
+        REQUIRE(lines.size() == 1);
+        CHECK(lines[0].line == "last");
+    }
+
+    TEST_CASE("A long wait without output still ends with a timeout") {
+        engine::process::Process process;
+        process.setRealtimeLogging(false);
+        REQUIRE(process.init("", "cat", "", "cat").code == engine::process::Status::OK);
+
+        std::vector<engine::process::Line> lines;
+        const auto start  = std::chrono::steady_clock::now();
+        const auto result = process.readOutput(lines, "bestmove", std::chrono::milliseconds(1200));
+        const auto waited = std::chrono::steady_clock::now() - start;
+        CHECK(result.code == engine::process::Status::TIMEOUT);
+        CHECK(waited >= std::chrono::milliseconds(1200));
+        CHECK(waited < std::chrono::seconds(10));
+    }
+
+    TEST_CASE("The processes an engine started end with it") {
+        const auto run = [](const std::string& args, bool quits) {
+            engine::process::Process process;
+            process.setRealtimeLogging(false);
+            REQUIRE(process.init("", "sh", args, "sh").code == engine::process::Status::OK);
+
+            const auto group = lastStarted();
+            std::vector<engine::process::Line> lines;
+            REQUIRE(process.readOutput(lines, "ready", std::chrono::seconds(10)).code == engine::process::Status::OK);
+
+            if (!quits) stopProcesses();
+            process.terminate();
+
+            // they are reaped by init, which may take a moment
+            for (int i = 0; i < 500 && kill(-group, 0) == 0; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            CHECK(kill(-group, 0) == -1);
+        };
+
+        // the engine exits, the process it started doesn't
+        run("-c \"sleep 60 & echo ready; read line\"", true);
+        // the engine is behind a script and both are killed
+        run("-c \"sleep 60 & echo ready; wait\"", false);
+    }
+
     TEST_CASE("An engine that only quits at the end of its input is not waited for") {
         engine::process::Process process;
         process.setRealtimeLogging(false);

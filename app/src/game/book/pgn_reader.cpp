@@ -1,18 +1,13 @@
 #include <game/book/pgn_reader.hpp>
 
-#include <fstream>
-#include <iostream>
 #include <memory>
 
 #include <chess.hpp>
 
 #include <core/logger/logger.hpp>
+#include <game/book/book_file.hpp>
 #include <game/book/opening.hpp>
 #include <types/exception.hpp>
-
-#ifdef USE_ZLIB
-#    include <gzip/gzstream.h>
-#endif
 
 namespace fastchess::book {
 
@@ -111,28 +106,9 @@ class PGNVisitor : public chess::pgn::Visitor {
 
 PgnReader::PgnReader(const std::string& pgn_file_path, int plies_limit, bool is_frc)
     : file_name_(pgn_file_path), plies_limit_(plies_limit) {
-    auto vis        = std::make_unique<PGNVisitor>(pgns_, plies_limit_, is_frc);
-    bool is_gzipped = file_name_.size() >= 3 && file_name_.substr(file_name_.size() - 3) == ".gz";
+    auto vis = std::make_unique<PGNVisitor>(pgns_, plies_limit_, is_frc);
 
-    std::unique_ptr<std::istream> input_stream;
-
-    if (is_gzipped) {
-#ifdef USE_ZLIB
-        input_stream = std::make_unique<igzstream>(file_name_.c_str());
-
-        if (dynamic_cast<igzstream*>(input_stream.get())->rdbuf()->is_open() == false) {
-            throw fastchess_exception::format("Failed to open file: {}", file_name_);
-        }
-#else
-        throw fastchess_exception("Compressed book is provided but program wasn't compiled with zlib.");
-#endif
-    } else {
-        input_stream = std::make_unique<std::ifstream>(file_name_);
-
-        if (dynamic_cast<std::ifstream*>(input_stream.get())->is_open() == false) {
-            throw fastchess_exception::format("Failed to open file: {}", file_name_);
-        }
-    }
+    const auto input_stream = openBookFile(file_name_);
 
     chess::pgn::StreamParser parser(*input_stream);
     parser.readGames(*vis);

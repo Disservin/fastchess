@@ -16,6 +16,8 @@
 #    include <windows.h>
 #else
 #    include <signal.h>
+#    include <sys/resource.h>
+#    include <unistd.h>
 #endif
 
 #include <doctest/doctest.hpp>
@@ -822,6 +824,28 @@ TEST_SUITE("Uci Engine Communication Tests") {
         }
 
         Logger::should_log_ = should_log;
+    }
+
+    TEST_CASE("Running out of file descriptors is a startup error") {
+        engine::process::Process process;
+
+        rlimit limit;
+        REQUIRE(getrlimit(RLIMIT_NOFILE, &limit) == 0);
+
+        // no descriptor is left for the pipes of the engine
+        const int next_fd = dup(STDIN_FILENO);
+        REQUIRE(next_fd != -1);
+        close(next_fd);
+
+        rlimit lowered   = limit;
+        lowered.rlim_cur = static_cast<rlim_t>(next_fd);
+        REQUIRE(setrlimit(RLIMIT_NOFILE, &lowered) == 0);
+
+        auto code = engine::process::Status::NONE;
+        CHECK_NOTHROW(code = process.init(".", std::string(path), "", "dummy").code);
+
+        REQUIRE(setrlimit(RLIMIT_NOFILE, &limit) == 0);
+        CHECK(code == engine::process::Status::ERR);
     }
 #endif
 

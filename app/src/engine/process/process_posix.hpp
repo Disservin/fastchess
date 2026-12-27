@@ -414,9 +414,28 @@ class Process : public IProcess {
             sigemptyset(&signals);
             sigaddset(&signals, SIGPIPE);
 
-            int rc = posix_spawnattr_setsigdefault(&attributes, &signals);
-            if (rc == 0) rc = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGDEF);
+            const int rc = posix_spawnattr_setsigdefault(&attributes, &signals);
             if (rc != 0) throw fastchess_exception::format("resetting SIGPIPE failed: {}", strerror(rc));
+
+            add_flag(POSIX_SPAWN_SETSIGDEF);
+        }
+
+        // Ctrl+C in a terminal is sent to its whole foreground process group. In a group of its own, led by itself, the
+        // engine doesn't get it, and is stopped by us instead.
+        void set_own_process_group() {
+            const int rc = posix_spawnattr_setpgroup(&attributes, 0);
+            if (rc != 0) throw fastchess_exception::format("posix_spawnattr_setpgroup failed: {}", strerror(rc));
+
+            add_flag(POSIX_SPAWN_SETPGROUP);
+        }
+
+       private:
+        void add_flag(short flag) {
+            short flags = 0;
+
+            int rc = posix_spawnattr_getflags(&attributes, &flags);
+            if (rc == 0) rc = posix_spawnattr_setflags(&attributes, static_cast<short>(flags | flag));
+            if (rc != 0) throw fastchess_exception::format("posix_spawnattr_setflags failed: {}", strerror(rc));
         }
     };
 
@@ -446,6 +465,7 @@ class Process : public IProcess {
 
             SpawnAttributes attr;
             attr.reset_sigpipe();
+            attr.set_own_process_group();
 
             const int rc =
                 spawn_func(&process_pid_, command_.c_str(), &fa.actions, &attr.attributes, execv_argv, environ);

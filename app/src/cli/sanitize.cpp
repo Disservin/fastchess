@@ -1,6 +1,7 @@
 #include "sanitize.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <thread>
 #include <utility>
@@ -18,6 +19,10 @@ namespace fastchess::cli {
 namespace {
 
 void fixConfig(config::Tournament& config) {
+    // signed, so that a negative number is not taken for a huge one
+    if (static_cast<int64_t>(config.games) < 1) throw fastchess_exception("Error: -games must be at least 1!");
+    if (static_cast<int64_t>(config.rounds) < 1) throw fastchess_exception("Error: -rounds must be at least 1!");
+
     if (config.games > 2) {
         // wrong config, lets try to fix it
         std::swap(config.games, config.rounds);
@@ -40,7 +45,17 @@ void setDefaults(config::Tournament& config) {
 
 void adjustConcurrency(config::Tournament& config) {
     if (config.concurrency <= 0) {
-        config.concurrency = static_cast<int>(std::thread::hardware_concurrency()) - std::abs(config.concurrency);
+        // zero or negative: leave that many hardware threads unused
+        const auto hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
+        const auto adjusted         = hardware_threads + config.concurrency;
+
+        if (adjusted < 1) {
+            throw fastchess_exception::format(
+                "Error: Concurrency of {} leaves no threads to play on, only {} hardware threads are available.",
+                config.concurrency, hardware_threads);
+        }
+
+        config.concurrency = adjusted;
         Logger::print<Logger::Level::INFO>(
             "Info: Adjusted concurrency to {} based on number of available hardware threads.", config.concurrency);
     }

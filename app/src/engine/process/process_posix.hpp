@@ -4,6 +4,7 @@
 
 #    include <engine/process/iprocess.hpp>
 
+#    include <algorithm>
 #    include <array>
 #    include <cassert>
 #    include <chrono>
@@ -245,6 +246,10 @@ class Process : public IProcess {
 
         process_list.remove_if([this](const ProcessInformation& pi) { return pi.identifier == process_pid_; });
 
+        // The engine sees the end of its input, and a write nobody reads anymore fails instead of blocking: otherwise
+        // an engine that waits for either would only end once it is killed.
+        closePipes();
+
         int status = 0;
         if (exit_code_.has_value()) {
             status = *exit_code_;
@@ -347,6 +352,14 @@ class Process : public IProcess {
     }
 
    private:
+    void closePipes() {
+        sg_out_ = Stream();
+        sg_err_ = Stream();
+        in_pipe_.close_fds();
+        out_pipe_.close_fds();
+        err_pipe_.close_fds();
+    }
+
     struct SpawnFileActions {
         posix_spawn_file_actions_t actions{};
         SpawnFileActions() {
@@ -452,10 +465,15 @@ class Process : public IProcess {
         const auto start = std::chrono::steady_clock::now();
         pid_t pid        = 0;
 
+        // most engines exit at once, look often at first and then less and less
+        constexpr std::chrono::milliseconds max_delay{100};
+        std::chrono::milliseconds delay{1};
+
         while (std::chrono::steady_clock::now() - start < IProcess::kill_timeout) {
             pid = waitpid(process_pid_, &status, WNOHANG);
             if (pid != 0) break;  // >0 exited, <0 error
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            std::this_thread::sleep_for(delay);
+            delay = (std::min)(delay * 2, max_delay);
         }
 
         if (pid == 0) {

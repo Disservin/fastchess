@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -91,6 +92,33 @@ TEST_SUITE("Engine Process") {
         CHECK(true);
 #endif
     }
+
+#ifndef _WIN64
+    TEST_CASE("An engine that only quits at the end of its input is not waited for") {
+        engine::process::Process process;
+        process.setRealtimeLogging(false);
+        REQUIRE(process.init("", "cat", "", "cat").code == engine::process::Status::OK);
+
+        const auto start = std::chrono::steady_clock::now();
+        process.terminate();
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
+    }
+
+    TEST_CASE("An engine that is blocked writing its output is not waited for") {
+        engine::process::Process process;
+        process.setRealtimeLogging(false);
+        REQUIRE(process.init("", "yes", "", "yes").code == engine::process::Status::OK);
+
+        // the pipe is full once the first line can be read and some time has passed
+        std::vector<engine::process::Line> lines;
+        REQUIRE(process.readOutput(lines, "y", std::chrono::seconds(10)).code == engine::process::Status::OK);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+        const auto start = std::chrono::steady_clock::now();
+        process.terminate();
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
+    }
+#endif
 }
 
 }  // namespace fastchess

@@ -53,49 +53,47 @@ bool isFen(const std::string& line) { return line.find(';') == std::string::npos
     return {reason, result};
 }
 
-std::string pvWarningFormat(PvWarning warning) {
+std::string_view pvWarningDescription(PvWarning warning) {
     switch (warning) {
         case PvWarning::IllegalMove:
-            return "Warning; Illegal PV move - move {} from {}";
+            return "Illegal PV move";
         case PvWarning::ContinuesAfterThreefoldRepetition:
-            return "Warning; PV continues after threefold repetition - move {} from {}";
+            return "PV continues after threefold repetition";
         case PvWarning::ContinuesAfterFiftyMoveRule:
-            return "Warning; PV continues after fifty-move rule - move {} from {}";
+            return "PV continues after fifty-move rule";
         case PvWarning::ContinuesAfterCheckmate:
-            return "Warning; PV continues after checkmate - move {} from {}";
+            return "PV continues after checkmate";
         case PvWarning::ContinuesAfterStalemate:
-            return "Warning; PV continues after stalemate - move {} from {}";
+            return "PV continues after stalemate";
         case PvWarning::IncompleteMatingPv:
-            return "Warning; Incomplete mating PV - from {}";
+            return "Incomplete mating PV";
         case PvWarning::TooLongMatingPv:
-            return "Warning; Too long mating PV - from {}";
+            return "Too long mating PV";
         case PvWarning::MatingPvDoesNotEndWithCheckmate:
-            return "Warning; Mating PV does not end with checkmate - from {}";
+            return "Mating PV does not end with checkmate";
         case PvWarning::BestmoveMismatch:
-            return "Warning; Bestmove does not match beginning of last PV - move {} from {}";
+            return "Bestmove does not match beginning of last PV";
     }
 
     assert(false);
     return {};
 }
 
-bool pvWarningHasMove(PvWarning warning) {
-    switch (warning) {
-        case PvWarning::IllegalMove:
-        case PvWarning::ContinuesAfterThreefoldRepetition:
-        case PvWarning::ContinuesAfterFiftyMoveRule:
-        case PvWarning::ContinuesAfterCheckmate:
-        case PvWarning::ContinuesAfterStalemate:
-        case PvWarning::BestmoveMismatch:
-            return true;
-        case PvWarning::IncompleteMatingPv:
-        case PvWarning::TooLongMatingPv:
-        case PvWarning::MatingPvDoesNotEndWithCheckmate:
-            return false;
-    }
+std::string formatPvWarning(const PvCheckResult& result, std::string_view engine_name) {
+    // not every warning is about a specific move
+    const auto move = result.move.empty() ? "" : fmt::format("move {} ", result.move);
 
-    assert(false);
-    return false;
+    return fmt::format("Warning; {} - {}from {}", pvWarningDescription(result.warning), move, engine_name);
+}
+
+// prints the warning together with the info line(s) it is about and the position they belong to
+void printPositionWarning(std::string_view warning, std::string_view info, std::string_view start_position,
+                          const MatchData& data) {
+    const auto separator = config::TournamentConfig->test_env ? " :: " : "\n";
+    const auto position  = fmt::format("Position; {}{}", start_position == "startpos" ? "" : "fen ", start_position);
+    const auto moves     = fmt::format("Moves; {}", str_utils::join(data.getMoves(), " "));
+
+    Logger::print<Logger::Level::WARN>("{1}{0}{2}{0}{3}{0}{4}", separator, warning, info, position, moves);
 }
 
 // emits a warning if both engines claim to have a proven win (same for loss)
@@ -130,20 +128,13 @@ void checkMateScoreSignMismatch(const Player& them, const Player& us, const Boar
     const auto themColor = whiteToMove ? "White" : "Black";
     const auto usColor   = whiteToMove ? "Black" : "White";
 
-    const auto startPos = start_position == "startpos" ? start_position : fmt::format("fen {}", start_position);
-
     const auto warning =
         fmt::format("Warning; Sign mismatch in mate scores {} and {} from {} ({}) and {} ({})", themMate, usMate,
                     them.engine.getConfig().name, themColor, us.engine.getConfig().name, usColor);
 
-    const auto uciInfo = fmt::format("Infos; {} ; {}", them.engine.lastInfoLine(), us.engine.lastInfoLine());
+    const auto info = fmt::format("Infos; {} ; {}", them.engine.lastInfoLine(), us.engine.lastInfoLine());
 
-    const auto position = fmt::format("Position; {}", startPos);
-    const auto moves    = fmt::format("Moves; {}", str_utils::join(data.getMoves(), " "));
-
-    const auto separator = config::TournamentConfig->test_env ? " :: " : "\n";
-
-    Logger::print<Logger::Level::WARN>("{1}{0}{2}{0}{3}{0}{4}", separator, warning, uciInfo, position, moves);
+    printPositionWarning(warning, info, start_position, data);
 }
 
 }  // namespace
@@ -783,6 +774,7 @@ void Match::setEngineIllegalMoveStatus(Player& loser, Player& winner, const std:
 }
 
 void Match::verifyPvLines(const Player& us, const std::string& best_move) {
+    const auto& name      = us.engine.getConfig().name;
     const auto info_lines = us.engine.getInfoLines();
     std::vector<std::pair<const std::string*, engine::UciInfo>> parsed_lines;
     parsed_lines.reserve(info_lines.size());
@@ -796,17 +788,7 @@ void Match::verifyPvLines(const Player& us, const std::string& best_move) {
             continue;
         }
 
-        const auto warning = pvWarningFormat(result->warning);
-        const auto out     = pvWarningHasMove(result->warning)
-                                 ? fmt::format(fmt::runtime(warning), result->move, us.engine.getConfig().name)
-                                 : fmt::format(fmt::runtime(warning), us.engine.getConfig().name);
-        auto uci_info      = fmt::format("Info; {}", *info);
-        auto position = fmt::format("Position; {}{}", start_position_ == "startpos" ? "" : "fen ", start_position_);
-        auto moves    = fmt::format("Moves; {}", str_utils::join(data_.getMoves(), " "));
-
-        auto separator = config::TournamentConfig->test_env ? " :: " : "\n";
-
-        Logger::print<Logger::Level::WARN>("{1}{0}{2}{0}{3}{0}{4}", separator, out, uci_info, position, moves);
+        printPositionWarning(formatPvWarning(*result, name), fmt::format("Info; {}", *info), start_position_, data_);
     }
 
     // finally check if the final PV matches bestmove
@@ -823,19 +805,9 @@ void Match::verifyPvLines(const Player& us, const std::string& best_move) {
         return;
     }
 
-    const auto& info  = *it->first;
-    const auto result = checkParsedBestmovePv(it->second, best_move);
-    if (result.has_value()) {
-        const auto warning = pvWarningFormat(result->warning);
-        auto start_pos     = start_position_ == "startpos" ? start_position_ : fmt::format("fen {}", start_position_);
-        auto out           = fmt::format(fmt::runtime(warning), result->move, us.engine.getConfig().name);
-        auto uci_info      = fmt::format("Info; {}", info);
-        auto position      = fmt::format("Position; {}", start_pos);
-        auto ucimoves      = fmt::format("Moves; {}", str_utils::join(data_.getMoves(), " "));
-
-        auto separator = config::TournamentConfig->test_env ? " :: " : "\n";
-
-        Logger::print<Logger::Level::WARN>("{1}{0}{2}{0}{3}{0}{4}", separator, out, uci_info, position, ucimoves);
+    if (const auto result = checkParsedBestmovePv(it->second, best_move)) {
+        printPositionWarning(formatPvWarning(*result, name), fmt::format("Info; {}", *it->first), start_position_,
+                             data_);
     }
 }
 

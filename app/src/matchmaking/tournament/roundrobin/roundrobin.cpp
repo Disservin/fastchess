@@ -149,25 +149,23 @@ void RoundRobin::updateSprtStatus(const std::vector<EngineConfiguration>& engine
 
     const auto sprtResult = sprt_.getResult(llr);
 
-    if (sprtResult != SPRT_CONTINUE || match_count_ == final_matchcount_) {
-        LOG_TRACE("SPRT test finished, stopping tournament.");
+    if (sprtResult == SPRT_CONTINUE) return;
 
-        if (sprtResult != SPRT_CONTINUE) {
-            events::EventWriter::setFinishReason(sprtResult == SPRT_H0 ? "sprt_h0" : "sprt_h1");
-        }
+    LOG_TRACE("SPRT test finished, stopping tournament.");
 
-        atomic::stop = true;
+    events::EventWriter::setFinishReason(sprtResult == SPRT_H0 ? "sprt_h0" : "sprt_h1");
 
-        const std::string terminationMessage =
-            fmt::format("SPRT ({}) completed - {} was accepted", sprt_.getElo(), sprtResult == SPRT_H0 ? "H0" : "H1");
+    atomic::stop = true;
 
-        Logger::info("{}", terminationMessage);
+    const std::string terminationMessage =
+        fmt::format("SPRT ({}) completed - {} was accepted", sprt_.getElo(), sprtResult == SPRT_H0 ? "H0" : "H1");
 
-        output_->printResult(stats, engine_configs[0].name, engine_configs[1].name);
-        output_->printInterval(sprt_, stats, engine_configs[0].name, engine_configs[1].name, engines,
-                               config::TournamentConfig->opening.file, scoreboard_);
-        output_->endTournament(terminationMessage);
-    }
+    Logger::info("{}", terminationMessage);
+
+    output_->printResult(stats, engine_configs[0].name, engine_configs[1].name);
+    output_->printInterval(sprt_, stats, engine_configs[0].name, engine_configs[1].name, engines,
+                           config::TournamentConfig->opening.file, scoreboard_);
+    output_->endTournament(terminationMessage);
 }
 
 bool RoundRobin::shouldPrintRatingInterval(std::size_t round_id) const noexcept {

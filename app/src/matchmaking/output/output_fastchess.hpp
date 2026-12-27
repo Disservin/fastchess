@@ -3,13 +3,14 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <core/logger/logger.hpp>
 #include <engine/uci_engine.hpp>
-#include <matchmaking/elo/elo_pentanomial.hpp>
-#include <matchmaking/elo/elo_wdl.hpp>
+#include <matchmaking/elo/elo.hpp>
 #include <matchmaking/output/output.hpp>
+#include <matchmaking/output/ranking.hpp>
 
 namespace fastchess {
 
@@ -33,39 +34,20 @@ class Fastchess : public IOutput {
 
     std::string printElo(const Stats& stats, const std::string& first, const std::string& second,
                          const engines& engines, const std::string& book, ScoreBoard& scoreboard) override {
-        const auto& ecs = *config::EngineConfigs;
-
-        if (ecs.size() == 2) {
+        if (config::EngineConfigs->size() == 2) {
             return printEloH2H(stats, first, second, engines, book);
         }
 
-        std::vector<std::tuple<const EngineConfiguration*, std::unique_ptr<elo::EloBase>, Stats>> elos;
-
-        for (auto& e : ecs) {
-            const auto stats = scoreboard.getAllStats(e.name);
-            elos.emplace_back(&e, createElo(stats, report_penta_), stats);
-        }
-
-        // sort by elo diff
-
-        std::sort(elos.begin(), elos.end(), [](const auto& a, const auto& b) {
-            double aElo = std::get<1>(a)->diff();
-            double bElo = std::get<1>(b)->diff();
-            return (!std::isnan(aElo) && std::isnan(bElo)) || aElo > bElo;
-        });
+        const auto ranking         = rankEngines(scoreboard, report_penta_);
+        const auto max_name_length = nameColumnWidth(ranking);
 
         int rank = 0;
-
-        size_t max_name_length = 25;
-        for (const auto& [ec, elo, stats] : elos) {
-            max_name_length = std::max(max_name_length, ec->name.length());
-        }
 
         std::string out =
             fmt::format("{:<4} {:<{}} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>20}\n", "Rank", "Name",
                         max_name_length, "Elo", "+/-", "nElo", "+/-", "Games", "Score", "Draw", "Ptnml(0-2)");
 
-        for (const auto& [ec, elo, stats] : elos) {
+        for (const auto& [ec, elo, stats] : ranking) {
             out += fmt::format(
                 "{:>4} {:<{}} {:>10.2f} {:>10.2f} {:>10.2f} {:>10.2f} {:>10} {:>9.1f}% {:>9.1f}% {:>20}\n", ++rank,
                 ec->name, max_name_length, elo->diff(), elo->error(), elo->nEloDiff(), elo->nEloError(), stats.sum(),
@@ -87,20 +69,6 @@ class Fastchess : public IOutput {
         return "";
     }
 
-    void startGame(const GamePair<EngineConfiguration, EngineConfiguration>& configs, std::size_t current_game_count,
-                   std::size_t max_game_count) override {
-        std::cout << fmt::format("Started game {} of {} ({} vs {})\n", current_game_count, max_game_count,
-                                 configs.white.name, configs.black.name)
-                  << std::flush;
-    }
-
-    void endGame(const GamePair<EngineConfiguration, EngineConfiguration>& configs, const Stats& stats,
-                 const std::string& annotation, std::size_t id) override {
-        std::cout << fmt::format("Finished game {} ({} vs {}): {} {{{}}}\n", id, configs.white.name, configs.black.name,
-                                 formatStats(stats), annotation)
-                  << std::flush;
-    }
-
     void endTournament(std::string_view terminationMessage = "") override {
         if (!terminationMessage.empty()) {
             std::cout << terminationMessage << std::endl;
@@ -119,9 +87,13 @@ class Fastchess : public IOutput {
         const auto& first_engine  = engines.first.getConfig().name == first ? engines.first : engines.second;
         const auto& second_engine = engines.first.getConfig().name == second ? engines.first : engines.second;
 
-        const auto tc       = formatTimeControl(first_engine.getConfig(), second_engine.getConfig());
-        const auto threads  = formatThreads(first_engine.uciOptions(), second_engine.uciOptions());
-        const auto hash     = formatHash(first_engine.uciOptions(), second_engine.uciOptions());
+        const auto& first_options  = first_engine.uciOptions();
+        const auto& second_options = second_engine.uciOptions();
+
+        const auto tc = formatPair(getTime(first_engine.getConfig()), getTime(second_engine.getConfig()));
+        const auto threads =
+            formatPair(getOption(first_options, "Threads", "t"), getOption(second_options, "Threads", "t"));
+        const auto hash = formatPair(getOption(first_options, "Hash", "MB"), getOption(second_options, "Hash", "MB"));
         const auto bookname = getShortName(book);
 
         auto result = fmt::format("{}\n{}\n{}\n{}", formatMatchup(first, second, tc, threads, hash, bookname),
@@ -157,26 +129,16 @@ class Fastchess : public IOutput {
         return "";
     }
 
-    std::string getThreads(const UCIOptions& uci_options) const {
-        const auto option = uci_options.getOption("Threads");
+    // The value of the option followed by its unit
+    static std::string getOption(const UCIOptions& uci_options, const std::string& name, std::string_view unit) {
+        const auto option = uci_options.getOption(name);
 
-        if (option.has_value()) {
-            auto value = option.value()->getValue();
-            return fmt::format("{}t", value);
-        }
-
-        return fmt::format("NULL");
+        return option.has_value() ? fmt::format("{}{}", option.value()->getValue(), unit) : "NULL";
     }
 
-    std::string getHash(const UCIOptions& uci_options) const {
-        const auto option = uci_options.getOption("Hash");
-
-        if (option.has_value()) {
-            auto value = option.value()->getValue();
-            return fmt::format("{}MB", value);
-        }
-
-        return fmt::format("NULL");
+    // The values of both engines, or only one if they are the same
+    static std::string formatPair(const std::string& first, const std::string& second) {
+        return first == second ? first : fmt::format("{} - {}", first, second);
     }
 
     static std::string getShortName(const std::string& name) {
@@ -218,34 +180,6 @@ class Fastchess : public IOutput {
 
     std::string formatWLDDRatio(const Stats& stats) const {
         return fmt::format("WL/DD Ratio: {:.2f}", stats.wl_dd_Ratio());
-    }
-
-    std::string formatTimeControl(const EngineConfiguration first_config,
-                                  const EngineConfiguration seocnd_config) const {
-        const auto timeFirst  = getTime(first_config);
-        const auto timeSecond = getTime(seocnd_config);
-        return timeFirst == timeSecond ? fmt::format("{}", timeFirst) : fmt::format("{} - {}", timeFirst, timeSecond);
-    }
-
-    std::string formatThreads(const UCIOptions& first_uci_options, const UCIOptions& second_uci_options) const {
-        const auto threadsFirst  = getThreads(first_uci_options);
-        const auto threadsSecond = getThreads(second_uci_options);
-        return threadsFirst == threadsSecond ? fmt::format("{}", threadsFirst)
-                                             : fmt::format("{} - {}", threadsFirst, threadsSecond);
-    }
-
-    std::string formatHash(const UCIOptions& first_uci_options, const UCIOptions& second_uci_options) const {
-        const auto hashFirst  = getHash(first_uci_options);
-        const auto hashSecond = getHash(second_uci_options);
-        return hashFirst == hashSecond ? fmt::format("{}", hashFirst) : fmt::format("{} - {}", hashFirst, hashSecond);
-    }
-
-    std::unique_ptr<elo::EloBase> createElo(const Stats& stats, bool report_penta) const {
-        if (report_penta) {
-            return std::make_unique<elo::EloPentanomial>(stats);
-        }
-
-        return std::make_unique<elo::EloWDL>(stats);
     }
 
     bool report_penta_;

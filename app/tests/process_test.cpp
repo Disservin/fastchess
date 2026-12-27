@@ -17,9 +17,25 @@
 
 #ifndef _WIN64
 #    include <signal.h>
+#    include <unistd.h>
 #endif
 
 namespace fastchess {
+
+#ifndef _WIN64
+namespace {
+
+// The pid of the engine that was started last.
+pid_t lastStarted() {
+    pid_t pid = -1;
+    process_list.lock();
+    for (const auto& process : process_list) pid = process.identifier;
+    process_list.unlock();
+    return pid;
+}
+
+}  // namespace
+#endif
 
 #ifdef __linux__
 namespace {
@@ -94,6 +110,16 @@ TEST_SUITE("Engine Process") {
     }
 
 #ifndef _WIN64
+    TEST_CASE("An engine is started in a process group of its own") {
+        engine::process::Process process;
+        process.setRealtimeLogging(false);
+        REQUIRE(process.init("", "cat", "", "cat").code == engine::process::Status::OK);
+
+        const auto pid = lastStarted();
+        CHECK(getpgid(pid) == pid);
+        CHECK(getpgid(pid) != getpgrp());
+    }
+
     TEST_CASE("An engine that only quits at the end of its input is not waited for") {
         engine::process::Process process;
         process.setRealtimeLogging(false);

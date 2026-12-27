@@ -794,6 +794,37 @@ TEST_SUITE("Uci Engine Communication Tests") {
         Logger::should_log_ = should_log;
     }
 
+#ifndef _WIN64
+    TEST_CASE("An engine may close its stderr") {
+        // stderr is only read when logging is enabled
+        const bool should_log = Logger::should_log_;
+        Logger::should_log_   = true;
+
+        {
+            engine::process::Process process;
+            std::vector<engine::process::Line> output;
+
+            process.setRealtimeLogging(false);
+
+            CHECK(
+                process
+                    .init(".", "/bin/sh", "-c \"exec 2>&-; sleep 0.2; echo readyok; read x; echo uciok; read x\"", "sh")
+                    .code == engine::process::Status::OK);
+            CHECK(process.readOutput(output, "readyok", std::chrono::milliseconds(5000)).code ==
+                  engine::process::Status::OK);
+
+            // also on the next read
+            CHECK(process.writeInput("uci\n").code == engine::process::Status::OK);
+            CHECK(process.readOutput(output, "uciok", std::chrono::milliseconds(5000)).code ==
+                  engine::process::Status::OK);
+
+            CHECK(process.writeInput("quit\n").code == engine::process::Status::OK);
+        }
+
+        Logger::should_log_ = should_log;
+    }
+#endif
+
     TEST_CASE("Lines written after the searchword in the same write are kept for the next read") {
         engine::process::Process process;
         std::vector<engine::process::Line> output;

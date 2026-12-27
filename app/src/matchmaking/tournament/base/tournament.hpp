@@ -3,6 +3,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,7 @@
 #include <matchmaking/scoreboard.hpp>
 #include <matchmaking/timeout_tracker.hpp>
 #include <matchmaking/tournament/schedule/scheduler.hpp>
+#include <types/match_data.hpp>
 #include <types/tournament.hpp>
 
 namespace fastchess {
@@ -86,6 +88,12 @@ class BaseTournament {
     [[nodiscard]] std::size_t setResults(const stats_map& results);
 
     [[nodiscard]] int getMaxAffinity(const std::vector<EngineConfiguration>& configs) const noexcept;
+
+    // The cpus this thread and its engines are bound to, nullopt without affinity. Binds the thread on the first call.
+    [[nodiscard]] std::optional<std::vector<int>>& getThreadCpus();
+
+    // Count the timeouts and disconnects of the engines
+    void trackLoss(const MatchData& match_data);
 
     void restartEngine(std::unique_ptr<engine::UciEngine>& engine);
 };

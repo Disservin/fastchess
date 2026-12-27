@@ -17,15 +17,10 @@
 #    include <affinity/affinity.hpp>
 #    include <core/globals/globals.hpp>
 #    include <core/logger/logger.hpp>
-#    include <core/threading/thread_vector.hpp>
 #    include <engine/process/anon_pipe.hpp>
 #    include <engine/process/line_buffer.hpp>
 
-namespace fastchess {
-
-extern util::ThreadVector<ProcessInformation> process_list;
-
-namespace engine::process {
+namespace fastchess::engine::process {
 
 // The read end of a pipe the engine writes to.
 //
@@ -590,7 +585,6 @@ class Process : public IProcess {
     const std::thread::id thread_id = std::this_thread::get_id();
 };
 
-}  // namespace engine::process
-}  // namespace fastchess
+}  // namespace fastchess::engine::process
 
 #endif

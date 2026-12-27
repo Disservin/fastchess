@@ -29,7 +29,6 @@
 #    include <argv_split.hpp>
 #    include <core/globals/globals.hpp>
 #    include <core/logger/logger.hpp>
-#    include <core/threading/thread_vector.hpp>
 #    include <engine/process/interrupt.hpp>
 #    include <engine/process/line_buffer.hpp>
 #    include <engine/process/pipe.hpp>
@@ -61,10 +60,7 @@ static inline int portable_spawn_file_actions_addchdir(posix_spawn_file_actions_
 #    endif
 }
 
-namespace fastchess {
-extern util::ThreadVector<ProcessInformation> process_list;
-
-namespace engine::process {
+namespace fastchess::engine::process {
 
 class Stream {
    public:
@@ -156,14 +152,14 @@ class Process : public IProcess {
 
     Result init(const std::string& wd, const std::string& command, const std::string& args,
                 const std::string& log_name) override {
-        assert(!is_initalized_);
+        assert(!is_initialized_);
 
         wd_       = wd;
         command_  = command;
         args_     = args;
         log_name_ = log_name;
 
-        is_initalized_ = true;
+        is_initialized_ = true;
         startup_error_ = false;
 
 #    ifdef NO_POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR
@@ -213,13 +209,13 @@ class Process : public IProcess {
     }
 
     Result alive() noexcept override {
-        assert(is_initalized_);
+        assert(is_initialized_);
 
         return state() == State::RUNNING ? Result::OK() : Result::Error("process terminated");
     }
 
     bool setAffinity(const std::vector<int>& cpus) noexcept override {
-        assert(is_initalized_);
+        assert(is_initialized_);
         // Apple does not support setting the affinity of a pid
 #    ifdef __APPLE__
         assert(false && "This function should not be called on Apple devices");
@@ -230,11 +226,11 @@ class Process : public IProcess {
 
     void terminate() {
         if (startup_error_) {
-            is_initalized_ = false;
+            is_initialized_ = false;
             return;
         }
 
-        if (!is_initalized_) return;
+        if (!is_initialized_) return;
 
         process_list.remove_if([this](const ProcessInformation& pi) { return pi.identifier == process_pid_; });
 
@@ -246,7 +242,7 @@ class Process : public IProcess {
 
         // log the status of the process
         Logger::readFromEngine(signalToString(status), time::datetime_precise(), log_name_, true);
-        is_initalized_ = false;
+        is_initialized_ = false;
     }
 
     void setupRead() override {
@@ -258,7 +254,7 @@ class Process : public IProcess {
     // 0 means no timeout clears the lines vector
     Result readOutput(std::vector<Line>& lines, std::string_view searchword,
                       std::chrono::milliseconds threshold) override {
-        assert(is_initalized_);
+        assert(is_initialized_);
         lines.clear();
 
         // lines a previous call read after its searchword
@@ -340,7 +336,7 @@ class Process : public IProcess {
     }
 
     Result writeInput(const std::string& input) noexcept override {
-        assert(is_initalized_);
+        assert(is_initialized_);
         if (!alive()) return Result::Error("process not alive");
 
         if (write(out_pipe_.write_end(), input.c_str(), input.size()) == -1) {
@@ -562,7 +558,7 @@ class Process : public IProcess {
     Stream sg_out_;
     Stream sg_err_;
 
-    bool is_initalized_ = false;
+    bool is_initialized_ = false;
     bool startup_error_ = false;
 
     pid_t process_pid_{0};
@@ -571,7 +567,6 @@ class Process : public IProcess {
     InterruptSignaler interrupt_{};
 };
 
-}  // namespace engine::process
-}  // namespace fastchess
+}  // namespace fastchess::engine::process
 
 #endif

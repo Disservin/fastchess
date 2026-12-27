@@ -215,6 +215,9 @@ class Process : public IProcess {
     Result alive() noexcept override {
         assert(is_initalized_);
 
+        // The status can only be collected once, and the pid may belong to another process after that.
+        if (exit_code_.has_value()) return Result::Error("process terminated");
+
         int status    = 0;
         const pid_t r = waitpid(process_pid_, &status, WNOHANG);
         if (r != 0) exit_code_ = status;

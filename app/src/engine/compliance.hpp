@@ -76,85 +76,61 @@ inline bool compliant(int argc, char const* argv[]) {
         return true;
     };
 
-    std::vector<std::pair<std::string, std::function<bool()>>> steps = {
-        {"Start the engine", [&uci_engine] { return uci_engine.start(/*cpus*/ std::nullopt).has_value(); }},
-        {"Check if engine is ready", [&uci_engine] { return uci_engine.isready().code == process::Status::OK; }},
-        {"Check id name", [&uci_engine] { return uci_engine.idName().has_value(); }},
-        {"Check id author", [&uci_engine] { return uci_engine.idAuthor().has_value(); }},
-        {"Send ucinewgame", [&uci_engine] { return uci_engine.ucinewgame(); }},
-        {"Set position to startpos", [&uci_engine] { return uci_engine.writeEngine("position startpos"); }},
-        {"Check if engine is ready after startpos",
-         [&uci_engine] { return uci_engine.isready().code == process::Status::OK; }},
-        {"Set position to fen",
-         [&uci_engine] {
-             return uci_engine.writeEngine(
-                 "position fen 3r2k1/p5n1/1pq1p2p/2p3p1/2P1P1n1/1P1P2pP/PN1Q2K1/5R2 w - - 0 27");
-         }},
+    using Action = std::function<bool()>;
 
-        {"Check if engine is ready after fen",
-         [&uci_engine] { return uci_engine.isready().code == process::Status::OK; }},
-        {"Send go wtime 100", [&uci_engine] { return uci_engine.writeEngine("go wtime 100"); }},
-        {"Read bestmove", [&uci_engine] { return uci_engine.readEngine("bestmove").code == process::Status::OK; }},
-        {"Check if engine prints an info line", [&uci_engine] { return !uci_engine.lastInfoLine().empty(); }},
-        {"Verify info line format is valid", [&uci_engine] { return isValidInfoLine(uci_engine.lastInfoLine()); }},
-        {"Verify info line contains score",
-         [&uci_engine] { return str_utils::contains(uci_engine.lastInfoLine(), "score"); }},
-        {"Set position to black to move",
-         [&uci_engine] {
-             return uci_engine.writeEngine("position fen rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1");
-         }},
-        {"Send go btime 100", [&uci_engine] { return uci_engine.writeEngine("go btime 100"); }},
-        {"Read bestmove after go btime 100",
-         [&uci_engine] { return uci_engine.readEngine("bestmove").code == process::Status::OK; }},
-        {"Check if engine prints an info line after go btime 100",
-         [&uci_engine] { return !uci_engine.lastInfoLine().empty(); }},
-        {"Verify info line format is valid after go btime 100",
-         [&uci_engine] { return isValidInfoLine(uci_engine.lastInfoLine()); }},
-        {"Check if engine prints an info line with the score after go btime 100",
-         [&uci_engine] { return str_utils::contains(uci_engine.lastInfoLine(), "score"); }},
-        {"Send go wtime 100 winc 100 btime 100 binc 100",
-         [&uci_engine] { return uci_engine.writeEngine("go wtime 100 winc 100 btime 100 binc 100"); }},
-        {"Read bestmove after go wtime 100 winc 100 btime 100 binc 100",
-         [&uci_engine] { return uci_engine.readEngine("bestmove").code == process::Status::OK; }},
-        {"Check if engine prints an info line after go wtime 100 winc 100",
-         [&uci_engine] { return !uci_engine.lastInfoLine().empty(); }},
-        {"Verify info line format is valid after go wtime 100 winc 100",
-         [&uci_engine] { return isValidInfoLine(uci_engine.lastInfoLine()); }},
-        {"Check if engine prints an info line with the score after go wtime 100 winc 100",
-         [&uci_engine] { return str_utils::contains(uci_engine.lastInfoLine(), "score"); }},
-        {"Send go btime 100 binc 100 wtime 100 winc 100",
-         [&uci_engine] { return uci_engine.writeEngine("go btime 100 binc 100 wtime 100 winc 100"); }},
-        {"Read bestmove after go btime 100 binc 100 wtime 100 winc 100",
-         [&uci_engine] { return uci_engine.readEngine("bestmove").code == process::Status::OK; }},
-        {"Check if engine prints an info line after go btime 100 binc 100",
-         [&uci_engine] { return !uci_engine.lastInfoLine().empty(); }},
-        {"Verify info line format is valid after go btime 100 binc 100",
-         [&uci_engine] { return isValidInfoLine(uci_engine.lastInfoLine()); }},
-        {"Check if engine prints an info line with the score after go btime 100 binc 100",
-         [&uci_engine] { return str_utils::contains(uci_engine.lastInfoLine(), "score"); }},
-        {"Check if engine prints an info line after go btime 100 binc 100",
-         [&uci_engine] { return str_utils::contains(uci_engine.lastInfoLine(), "score"); }},
-        // Simulate a game
-        {"Send ucinewgame", [&uci_engine] { return uci_engine.ucinewgame(); }},
-        {"Set position to startpos", [&uci_engine] { return uci_engine.writeEngine("position startpos"); }},
-        {"Send go wtime 100", [&uci_engine] { return uci_engine.writeEngine("go wtime 100 btime 100"); }},
-        {"Read bestmove after go wtime 100 btime 100",
-         [&uci_engine] {
-             return uci_engine.readEngine("bestmove").code == process::Status::OK &&
-                    uci_engine.bestmove() != std::nullopt;
-         }},
-        {"Verify info line format is valid after go wtime 100 btime 100",
-         [&uci_engine] { return isValidInfoLine(uci_engine.lastInfoLine()); }},
-        {"Set position to startpos moves e2e4 e7e5",
-         [&uci_engine] { return uci_engine.writeEngine("position startpos moves e2e4 e7e5"); }},
-        {"Send go wtime 100 btime 100", [&uci_engine] { return uci_engine.writeEngine("go wtime 100 btime 100"); }},
-        {"Read bestmove after position startpos moves e2e4 e7e5",
-         [&uci_engine] {
-             return uci_engine.readEngine("bestmove").code == process::Status::OK &&
-                    uci_engine.bestmove() != std::nullopt;
-         }},
-        {"Verify info line format is valid after position startpos moves e2e4 e7e5",
-         [&uci_engine] { return isValidInfoLine(uci_engine.lastInfoLine()); }}};
+    const Action is_ready    = [&] { return uci_engine.isready().code == process::Status::OK; };
+    const Action new_game    = [&] { return uci_engine.ucinewgame(); };
+    const Action search_ends = [&] { return uci_engine.readEngine("bestmove").code == process::Status::OK; };
+    const Action has_move    = [&] { return search_ends() && uci_engine.bestmove() != std::nullopt; };
+    const Action has_info    = [&] { return !uci_engine.lastInfoLine().empty(); };
+    const Action valid_info  = [&] { return isValidInfoLine(uci_engine.lastInfoLine()); };
+    const Action has_score   = [&] { return str_utils::contains(uci_engine.lastInfoLine(), "score"); };
+
+    const auto send = [&](const std::string& command) -> Action {
+        return [&uci_engine, command] { return uci_engine.writeEngine(command); };
+    };
+
+    std::vector<std::pair<std::string, Action>> steps;
+
+    // search the current position and check the output of the engine
+    const auto add_search = [&](const std::string& go) {
+        steps.emplace_back("Send " + go, send(go));
+        steps.emplace_back("Read bestmove after " + go, search_ends);
+        steps.emplace_back("Check if engine prints an info line after " + go, has_info);
+        steps.emplace_back("Verify info line format is valid after " + go, valid_info);
+        steps.emplace_back("Check if engine prints an info line with the score after " + go, has_score);
+    };
+
+    // search a position of a game
+    const auto add_game_move = [&](const std::string& position) {
+        steps.emplace_back("Set position to " + position, send("position " + position));
+        steps.emplace_back("Send go wtime 100 btime 100", send("go wtime 100 btime 100"));
+        steps.emplace_back("Read bestmove after position " + position, has_move);
+        steps.emplace_back("Verify info line format is valid after position " + position, valid_info);
+    };
+
+    steps.emplace_back("Start the engine", [&] { return uci_engine.start(/*cpus*/ std::nullopt).has_value(); });
+    steps.emplace_back("Check if engine is ready", is_ready);
+    steps.emplace_back("Check id name", [&] { return uci_engine.idName().has_value(); });
+    steps.emplace_back("Check id author", [&] { return uci_engine.idAuthor().has_value(); });
+    steps.emplace_back("Send ucinewgame", new_game);
+    steps.emplace_back("Set position to startpos", send("position startpos"));
+    steps.emplace_back("Check if engine is ready after startpos", is_ready);
+    steps.emplace_back("Set position to fen",
+                       send("position fen 3r2k1/p5n1/1pq1p2p/2p3p1/2P1P1n1/1P1P2pP/PN1Q2K1/5R2 w - - 0 27"));
+    steps.emplace_back("Check if engine is ready after fen", is_ready);
+    add_search("go wtime 100");
+
+    steps.emplace_back("Set position to black to move",
+                       send("position fen rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"));
+    add_search("go btime 100");
+    add_search("go wtime 100 winc 100 btime 100 binc 100");
+    add_search("go btime 100 binc 100 wtime 100 winc 100");
+
+    // Simulate a game
+    steps.emplace_back("Send ucinewgame", new_game);
+    add_game_move("startpos");
+    add_game_move("startpos moves e2e4 e7e5");
 
     for (const auto& [description, action] : steps) {
         if (!executeStep(description, action)) {

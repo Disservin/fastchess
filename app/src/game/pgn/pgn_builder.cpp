@@ -169,38 +169,31 @@ std::string PgnBuilder::moveNotation(chess::Board& board, const std::string& mov
 }
 
 std::string PgnBuilder::createComment(const MoveData& move, const MoveData* illegal_move, bool last) noexcept {
+    if (pgn_config_.min) return "";
+    if (move.book) return addComment("book");
+
     std::string info_lines;
 
-    if (!move.additional_lines.empty()) {
-        for (const auto& line : move.additional_lines) {
-            info_lines += info_lines.empty() ? "" : ", ";
-            fmt::format_to(std::back_inserter(info_lines), "line=\"{}\"", line);
-        }
+    for (const auto& line : move.additional_lines) {
+        info_lines += info_lines.empty() ? "" : ", ";
+        fmt::format_to(std::back_inserter(info_lines), "line=\"{}\"", line);
     }
 
-    if (!pgn_config_.min) {
-        if (move.book) {
-            return addComment("book");
-        }
+    const auto match_str = illegal_move ? fmt::format("{}: {}", match_.reason, illegal_move->move) : match_.reason;
+    const auto score     = move.score ? static_cast<std::string>(*move.score) : "";
 
-        const auto match_str = illegal_move ? fmt::format("{}: {}", match_.reason, illegal_move->move) : match_.reason;
-        const auto score     = move.score ? static_cast<std::string>(*move.score) : "";
-
-        return addComment(fmt::format("{}/{} {}", score, move.depth, formatTime(move.elapsed_millis)),
-                          pgn_config_.track_timeleft ? fmt::format("tl={}", formatTime(move.timeleft)) : "",
-                          pgn_config_.track_latency ? fmt::format("latency={}", formatTime(move.latency)) : "",
-                          pgn_config_.track_nodes ? fmt::format("n={}", move.nodes) : "",
-                          pgn_config_.track_seldepth ? fmt::format("sd={}", move.seldepth) : "",
-                          pgn_config_.track_nps ? fmt::format("nps={}", move.nps) : "",
-                          pgn_config_.track_hashfull ? fmt::format("hashfull={}", move.hashfull) : "",
-                          pgn_config_.track_tbhits ? fmt::format("tbhits={}", move.tbhits) : "",
-                          pgn_config_.track_pv ? fmt::format("pv=\"{}\"", move.pv) : "",
-                          info_lines.empty() ? "" : info_lines,  //
-                          last ? match_str : ""                  //
-        );
-    }
-
-    return "";
+    return addComment(fmt::format("{}/{} {}", score, move.depth, formatTime(move.elapsed_millis)),
+                      pgn_config_.track_timeleft ? fmt::format("tl={}", formatTime(move.timeleft)) : "",
+                      pgn_config_.track_latency ? fmt::format("latency={}", formatTime(move.latency)) : "",
+                      pgn_config_.track_nodes ? fmt::format("n={}", move.nodes) : "",
+                      pgn_config_.track_seldepth ? fmt::format("sd={}", move.seldepth) : "",
+                      pgn_config_.track_nps ? fmt::format("nps={}", move.nps) : "",
+                      pgn_config_.track_hashfull ? fmt::format("hashfull={}", move.hashfull) : "",
+                      pgn_config_.track_tbhits ? fmt::format("tbhits={}", move.tbhits) : "",
+                      pgn_config_.track_pv ? fmt::format("pv=\"{}\"", move.pv) : "",
+                      info_lines,            //
+                      last ? match_str : ""  //
+    );
 }
 
 std::string PgnBuilder::getResultFromWhiteMatch(const MatchData::PlayerInfo& white) noexcept {

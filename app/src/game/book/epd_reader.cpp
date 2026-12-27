@@ -1,7 +1,6 @@
 #include <game/book/epd_reader.hpp>
 
-#include <fstream>
-#include <iostream>
+#include <istream>
 #include <string>
 #include <vector>
 
@@ -9,12 +8,9 @@
 
 #include <core/logger/logger.hpp>
 #include <core/memory/heap_str.hpp>
+#include <game/book/book_file.hpp>
 #include <game/book/opening.hpp>
 #include <types/exception.hpp>
-
-#ifdef USE_ZLIB
-#    include <gzip/gzstream.h>
-#endif
 
 namespace {
 std::istream& safeGetline(std::istream& is, std::string& t) {
@@ -51,26 +47,7 @@ std::istream& safeGetline(std::istream& is, std::string& t) {
 namespace fastchess::book {
 
 EpdReader::EpdReader(const std::string& epd_file_path) : epd_file_(epd_file_path) {
-    bool is_gzipped = epd_file_path.size() >= 3 && epd_file_path.substr(epd_file_path.size() - 3) == ".gz";
-
-    std::unique_ptr<std::istream> input_stream;
-    if (is_gzipped) {
-#ifdef USE_ZLIB
-        input_stream = std::make_unique<igzstream>(epd_file_path.c_str());
-
-        if (dynamic_cast<igzstream*>(input_stream.get())->rdbuf()->is_open() == false) {
-            throw fastchess_exception::format("Failed to open file: {}", epd_file_path);
-        }
-#else
-        throw fastchess_exception("Compressed book is provided but program wasn't compiled with zlib.");
-#endif
-    } else {
-        input_stream = std::make_unique<std::ifstream>(epd_file_path);
-
-        if (dynamic_cast<std::ifstream*>(input_stream.get())->is_open() == false) {
-            throw fastchess_exception::format("Failed to open file: {}", epd_file_path);
-        }
-    }
+    const auto input_stream = openBookFile(epd_file_path);
 
     // a line with a position that can't be played is left out
     chess::Board board;

@@ -715,6 +715,8 @@ void parseQuick(const KeyValuePairs& params, ArgumentData& argument_data) {
 
 void parseAffinity(const std::vector<std::string>& params, ArgumentData& argument_data) {
     argument_data.tournament_config.affinity = true;
+    // replace the list of a loaded config, instead of adding to it
+    argument_data.tournament_config.affinity_cpus.clear();
     if (params.size() > 0) {
         auto iss = std::istringstream(params[0]);
         if (parseIntList(iss, argument_data.tournament_config.affinity_cpus))

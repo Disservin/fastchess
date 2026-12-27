@@ -17,6 +17,8 @@ struct TbAdjudication {
     bool enabled = false;
 };
 
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(TbAdjudication, syzygy_dirs, max_pieces, ignore_50_move_rule, enabled)
+// with default: configs saved by older versions don't have all of the members
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TbAdjudication, syzygy_dirs, max_pieces, result_type,
+                                                ignore_50_move_rule, enabled)
 
 }  // namespace fastchess::config

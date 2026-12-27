@@ -20,6 +20,20 @@
 #include <types/sprt.hpp>
 #include <types/tb_adjudication.hpp>
 
+// Saved as the number of milliseconds
+template <>
+struct nlohmann::adl_serializer<std::chrono::milliseconds> {
+    template <typename Json>
+    static void to_json(Json& j, const std::chrono::milliseconds& ms) {
+        j = ms.count();
+    }
+
+    template <typename Json>
+    static void from_json(const Json& j, std::chrono::milliseconds& ms) {
+        ms = std::chrono::milliseconds(j.template get<std::chrono::milliseconds::rep>());
+    }
+};
+
 namespace fastchess::config {
 
 struct Tournament {
@@ -86,9 +100,12 @@ struct Tournament {
     // not serialized, see Events
     Events events = {};
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Tournament, resign, draw, maxmoves, tb_adjudication, opening, pgn, epd, sprt,
-                                   config_name, output, seed, variant, type, gauntlet_seeds, ratinginterval,
-                                   scoreinterval, wait, autosaveinterval, games, rounds, concurrency, force_concurrency,
-                                   recover, noswap, reverse, report_penta, affinity, check_mate_pvs, show_latency, log)
+// with default: configs saved by older versions don't have all of the members
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Tournament, resign, draw, maxmoves, tb_adjudication, opening, pgn, epd,
+                                                sprt, config_name, output, seed, variant, type, gauntlet_seeds,
+                                                ratinginterval, scoreinterval, wait, autosaveinterval, games, rounds,
+                                                concurrency, force_concurrency, recover, noswap, reverse, report_penta,
+                                                affinity, affinity_cpus, check_mate_pvs, show_latency, strict,
+                                                startup_time, ucinewgame_time, ping_time, log)
 
 }  // namespace fastchess::config

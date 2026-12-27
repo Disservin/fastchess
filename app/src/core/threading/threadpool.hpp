@@ -43,8 +43,6 @@ class ThreadPool {
         stop_ = false;
 
         workers_.clear();
-        workers_.resize(num_threads);
-
         for (std::size_t i = 0; i < num_threads; ++i) workers_.emplace_back([this] { work(); });
     }
 

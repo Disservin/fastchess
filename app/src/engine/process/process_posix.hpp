@@ -384,17 +384,17 @@ class Process : public IProcess {
 
     template <typename SpawnFunc>
     Result spawn_with(char* const* execv_argv, SpawnFunc spawn_func) {
-        // reset pipes each attempt
-        out_pipe_ = {};
-        in_pipe_  = {};
-
-        if (Logger::should_log_) {
-            err_pipe_ = {};
-        } else {
-            err_pipe_.close_fds();
-        }
-
         try {
+            // reset pipes each attempt
+            out_pipe_ = {};
+            in_pipe_  = {};
+
+            if (Logger::should_log_) {
+                err_pipe_ = {};
+            } else {
+                err_pipe_.close_fds();
+            }
+
             SpawnFileActions fa;
 
             fa.add_dup2(out_pipe_.read_end(), STDIN_FILENO);

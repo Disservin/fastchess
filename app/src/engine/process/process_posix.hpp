@@ -144,7 +144,7 @@ class Stream {
     Standard type_;
 
     std::array<char, 4096> buffer_{};
-    LineBuffer lines_{"\n"};
+    LineBuffer lines_{"\r\n"};
     // the line taken out of lines_ last, avoids reallocations
     std::string line_;
 };

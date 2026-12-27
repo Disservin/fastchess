@@ -157,6 +157,11 @@ int main(int argc, char const* argv[]) {
         } else if (cmd == "bestmove_and_more") {
             // several lines in a single write, the first one being the bestmove
             cout << "bestmove e2e4\ninfo string after bestmove\nreadyok\n" << flush;
+        } else if (cmd == "multipv_info") {
+            for (int i = 1; i <= 10; i++) {
+                cout << "info depth 5 multipv " << i << " score cp " << 100 - i << " nodes 10 time 1 pv e2e4" << endl;
+            }
+            cout << "multipv done" << endl;
         } else if (cmd == "sleep") {
             this_thread::sleep_for(chrono::milliseconds(1000));
 

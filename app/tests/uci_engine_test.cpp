@@ -864,6 +864,24 @@ TEST_SUITE("Uci Engine Communication Tests") {
         CHECK(output.empty());
     }
 
+    TEST_CASE("The last info line is the one of the first pv with ten or more pvs") {
+        EngineConfiguration config;
+        config.cmd  = path;
+        config.name = "engine";
+
+        MockUciEngine uci_engine(config, false);
+        REQUIRE(startTestEngine(uci_engine));
+
+        REQUIRE(uci_engine.writeEngine("multipv_info"));
+        REQUIRE(uci_engine.readEngine("multipv done").code == engine::process::Status::OK);
+
+        CHECK(uci_engine.lastInfoLine() == "info depth 5 multipv 1 score cp 99 nodes 10 time 1 pv e2e4");
+
+        const auto score = uci_engine.lastScore();
+        REQUIRE(score.has_value());
+        CHECK(score->value == 99);
+    }
+
     TEST_CASE("Lines may end with CRLF") {
         engine::process::Process process;
         std::vector<engine::process::Line> output;

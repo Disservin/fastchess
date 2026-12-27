@@ -14,6 +14,7 @@
 #include <core/globals/globals.hpp>
 #include <core/logger/logger.hpp>
 #include <core/memory/cache.hpp>
+#include <core/observer.hpp>
 #include <core/threading/threadpool.hpp>
 #include <engine/uci_engine.hpp>
 #include <game/book/opening_book.hpp>
@@ -269,6 +270,20 @@ void BaseTournament::playGame(const GamePair<EngineConfiguration, EngineConfigur
     auto match = Match(opening, game_id);
 
     const bool events_enabled = events::EventWriter::enabled();
+    auto* const obs           = observer::get();
+
+    if (obs) {
+        observer::GameStart info;
+        info.game_id   = game_id;
+        info.round_id  = round_id;
+        info.white     = white_name;
+        info.black     = black_name;
+        info.start_fen = match.get().fen;
+        for (const auto& move : match.get().moves) info.book_moves.push_back(move.move);
+        info.white_time = TimeControl(engine_configs.white.limit.tc).getTimeLeft();
+        info.black_time = TimeControl(engine_configs.black.limit.tc).getTimeLeft();
+        obs->onGameStart(info);
+    }
 
     if (events_enabled) {
         const auto& initial = match.get();
@@ -300,8 +315,10 @@ void BaseTournament::playGame(const GamePair<EngineConfiguration, EngineConfigur
         events::EventWriter::emit(event);
     }
 
-    // -events: exactly one game_finished or game_aborted per game_started
+    // exactly one onGameEnd per onGameStart, and with -events one game_finished or game_aborted per game_started
     const auto emitGameEnd = [&](const MatchData& data, bool recorded, bool in_pgn) {
+        if (obs) obs->onGameEnd(game_id, round_id, data, recorded);
+
         if (!events_enabled) return;
 
         events::json event;

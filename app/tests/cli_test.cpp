@@ -120,6 +120,26 @@ TEST_SUITE("Option Parsing Tests") {
                              fastchess_exception);
     }
 
+    TEST_CASE("Should throw when no concurrency is left") {
+        for (const std::string concurrency : {"-20000", "-2147483648"}) {
+            CAPTURE(concurrency);
+            CHECK_THROWS_AS(cli::OptionsParser{baseArgs({"-concurrency", concurrency})}, fastchess_exception);
+        }
+    }
+
+    TEST_CASE("Should throw without games or rounds") {
+        for (const std::string number : {"0", "-1"}) {
+            CAPTURE(number);
+            CHECK_THROWS_WITH_AS(cli::OptionsParser{baseArgs({"-games", number})},
+                                 "Error: -games must be at least 1!", fastchess_exception);
+            CHECK_THROWS_WITH_AS(cli::OptionsParser{baseArgs({"-rounds", number})},
+                                 "Error: -rounds must be at least 1!", fastchess_exception);
+        }
+
+        // games and rounds are swapped when there are more than 2 games
+        CHECK_THROWS_AS(cli::OptionsParser{baseArgs({"-games", "3", "-rounds", "0"})}, fastchess_exception);
+    }
+
     TEST_CASE("Should throw too many games") {
         const auto args = cli::Args{
             "fastchess.exe", "-games", "3", "-rounds", "25000",

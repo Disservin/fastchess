@@ -847,6 +847,24 @@ TEST_SUITE("Uci Engine Communication Tests") {
         REQUIRE(setrlimit(RLIMIT_NOFILE, &limit) == 0);
         CHECK(code == engine::process::Status::ERR);
     }
+
+    TEST_CASE("Lines may end with CRLF") {
+        engine::process::Process process;
+        std::vector<engine::process::Line> output;
+
+        process.setRealtimeLogging(false);
+
+        REQUIRE(
+            process.init(".", "/bin/sh", "-c \"printf 'info depth 1\\r\\nbestmove e2e4\\r\\n'; read x\"", "sh").code ==
+            engine::process::Status::OK);
+        REQUIRE(process.readOutput(output, "bestmove", std::chrono::milliseconds(5000)).code ==
+                engine::process::Status::OK);
+        REQUIRE(output.size() == 2);
+        CHECK(output[0].line == "info depth 1");
+        CHECK(output[1].line == "bestmove e2e4");
+
+        CHECK(process.writeInput("quit\n").code == engine::process::Status::OK);
+    }
 #endif
 
     TEST_CASE("Lines written after the searchword in the same write are kept for the next read") {

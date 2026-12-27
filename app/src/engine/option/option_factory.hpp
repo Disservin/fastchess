@@ -36,6 +36,7 @@ class UCIOptionFactory {
             }
             if (token == "type") {
                 ss >> type;
+                if (type == "combo") return parseComboOption(name, ss);
             } else if (token == "default") {
                 if (type == "string") {
                     std::getline(ss >> std::ws, params["default"]);
@@ -46,16 +47,6 @@ class UCIOptionFactory {
                 ss >> params["min"];
             } else if (token == "max") {
                 ss >> params["max"];
-            } else if (token == "var") {
-                std::string var;
-
-                while (ss >> var) {
-                    if (var == "var") {
-                        continue;
-                    }
-
-                    fmt::format_to(std::back_inserter(params["var"]), "{} ", var);
-                }
             }
         }
 
@@ -71,14 +62,6 @@ class UCIOptionFactory {
             }
 
             throw fastchess_exception::format("Option \"{}\": spin values must be numeric.", name);
-        } else if (type == "combo") {
-            std::istringstream varStream(params["var"]);
-            std::vector<std::string> options;
-            std::string option;
-            while (varStream >> option) {
-                options.push_back(option);
-            }
-            return std::make_unique<ComboOption>(name, options, params["default"]);
         } else if (type == "button") {
             return std::make_unique<ButtonOption>(name);
         } else if (type == "string") {
@@ -89,6 +72,28 @@ class UCIOptionFactory {
     }
 
    private:
+    // The default and the var values may contain spaces, a value only ends at the next keyword.
+    static std::unique_ptr<UCIOption> parseComboOption(const std::string& name, std::istringstream& ss) {
+        std::string token, default_value;
+        std::vector<std::string> options;
+        std::string* value = nullptr;
+        bool has_default   = false;
+
+        while (ss >> token) {
+            if (token == "var") {
+                value = &options.emplace_back();
+            } else if (token == "default" && !has_default) {
+                value       = &default_value;
+                has_default = true;
+            } else if (value != nullptr) {
+                if (!value->empty()) *value += ' ';
+                *value += token;
+            }
+        }
+
+        return std::make_unique<ComboOption>(name, options, default_value);
+    }
+
     template <typename T>
     static std::unique_ptr<SpinOption<T>> createSpinOption(const std::string& name, const std::string& min,
                                                            const std::string& max, const std::string& defaultValue) {

@@ -110,6 +110,31 @@ TEST_SUITE("Uci Options") {
         CHECK(option->getValue() == "Solid");
     }
 
+    TEST_CASE("Parse Combo Option With Spaces") {
+        for (const std::string line : {
+                 "option name Play Style type combo default Very Solid var Solid var Very Solid var Really Quite Risky",
+                 "option name Play Style type combo var Solid var Very Solid var Really Quite Risky default Very Solid",
+             }) {
+            CAPTURE(line);
+            auto option = UCIOptionFactory::parseUCIOptionLine(line);
+
+            CHECK(option->getName() == "Play Style");
+            CHECK(option->getType() == UCIOption::Type::Combo);
+            CHECK(option->getValue() == "Very Solid");
+
+            CHECK(option->isValid("Solid"));
+            CHECK(option->isValid("Very Solid"));
+            CHECK(option->isValid("Really Quite Risky"));
+
+            CHECK(!option->isValid("Very"));
+            CHECK(!option->isValid("Risky"));
+
+            option->setValue("Really Quite Risky");
+
+            CHECK(option->getValue() == "Really Quite Risky");
+        }
+    }
+
     TEST_CASE("Parse Button Option") {
         std::string line = "name Clear Hash type button";
         auto option      = UCIOptionFactory::parseUCIOptionLine(line);

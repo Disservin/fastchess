@@ -74,6 +74,9 @@ class Stream {
         line_.reserve(300);
     }
 
+    // -1 if there is nothing to read
+    [[nodiscard]] int fd() const { return fd_; }
+
     // Reads what is in the pipe into the line buffer.
     Result read() {
         const ssize_t bytes_read = ::read(fd_, buffer_.data(), buffer_.size());
@@ -281,7 +284,7 @@ class Process : public IProcess {
         std::optional<size_t> STDERR_IDX;
         if (Logger::should_log_) {
             STDERR_IDX       = fds_count++;
-            fds[*STDERR_IDX] = create_pollfd(err_pipe_.read_end(), POLLIN | POLLERR | POLLHUP);
+            fds[*STDERR_IDX] = create_pollfd(sg_err_.fd(), POLLIN | POLLERR | POLLHUP);
         }
 
         // Continue reading output lines until the line
@@ -315,8 +318,14 @@ class Process : public IProcess {
 
             // 3. Check Stderr
             if (STDERR_IDX && (fds[*STDERR_IDX].revents & (POLLIN | POLLHUP | POLLERR))) {
-                if (sg_err_.read().code != Status::OK) return engine_ended(lines, "Engine crashed (stderr)");
-                (void)sg_err_.takeLines(lines, "");
+                if (sg_err_.read().code == Status::OK) {
+                    (void)sg_err_.takeLines(lines, "");
+                } else {
+                    // the engine may close its stderr and go on, only the end of stdout is the end of the engine
+                    sg_err_.flushPartial(lines);
+                    sg_err_             = Stream();
+                    fds[*STDERR_IDX].fd = -1;
+                }
             }
         }
 

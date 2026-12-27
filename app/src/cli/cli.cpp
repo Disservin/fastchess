@@ -212,9 +212,15 @@ void parseEngineKeyValues(EngineConfiguration& engineConfig, const std::string& 
         engineConfig.cmd = value;
     } else if (key == "name")
         engineConfig.name = value;
-    else if (key == "tc")
-        engineConfig.limit.tc = parseTc(value);
-    else if (key == "st")
+    else if (key == "tc") {
+        // st and timemargin are separate options, keep them if they were given before tc
+        auto& limits = engineConfig.limit.tc;
+        auto tc      = parseTc(value);
+
+        tc.fixed_time = limits.fixed_time;
+        tc.timemargin = limits.timemargin;
+        limits        = tc;
+    } else if (key == "st")
         engineConfig.limit.tc.fixed_time = parseDuration(value, 1000);
     else if (key == "timemargin") {
         engineConfig.limit.tc.timemargin = parseScalar<int64_t>(value);

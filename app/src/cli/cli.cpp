@@ -4,10 +4,12 @@
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <initializer_list>
 #include <limits>
 #include <sstream>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include <cli/cli_args.hpp>
 #include <cli/sanitize.hpp>
@@ -138,6 +140,22 @@ bool is_number(const std::string& s) {
 
 bool is_bool(const std::string& s) { return s == "true" || s == "false"; }
 
+using BoolOptions = std::initializer_list<std::pair<std::string_view, bool&>>;
+
+// Sets the option named key. Returns false if there is no such option or if the value is not true/false.
+bool parseBool(const std::string& key, const std::string& value, BoolOptions options) {
+    if (!is_bool(value)) return false;
+
+    for (const auto& [name, target] : options) {
+        if (name != key) continue;
+
+        target = value == "true";
+        return true;
+    }
+
+    return false;
+}
+
 }  // namespace
 
 namespace fastchess::cli {
@@ -248,73 +266,68 @@ void parseEach(const KeyValuePairs& params, ArgumentData& argument_data) {
 }
 
 void parsePgnOut(const KeyValuePairs& params, ArgumentData& argument_data) {
-    argument_data.tournament_config.pgn.file =
-        fmt::format("fastchess_{}.pgn", time::datetime("%Y%m%d_%H%M%S").value_or(""));
+    auto& pgn = argument_data.tournament_config.pgn;
+
+    pgn.file = fmt::format("fastchess_{}.pgn", time::datetime("%Y%m%d_%H%M%S").value_or(""));
+
+    const BoolOptions bool_options = {
+        {"append", pgn.append_file},
+        {"nodes", pgn.track_nodes},
+        {"seldepth", pgn.track_seldepth},
+        {"nps", pgn.track_nps},
+        {"hashfull", pgn.track_hashfull},
+        {"tbhits", pgn.track_tbhits},
+        {"timeleft", pgn.track_timeleft},
+        {"latency", pgn.track_latency},
+        {"min", pgn.min},
+        {"pv", pgn.track_pv},
+    };
 
     for (const auto& [key, value] : params) {
         if (key == "file") {
-            argument_data.tournament_config.pgn.file = value;
-        } else if (key == "append" && is_bool(value)) {
-            argument_data.tournament_config.pgn.append_file = value == "true";
-        } else if (key == "nodes" && is_bool(value)) {
-            argument_data.tournament_config.pgn.track_nodes = value == "true";
-        } else if (key == "seldepth" && is_bool(value)) {
-            argument_data.tournament_config.pgn.track_seldepth = value == "true";
-        } else if (key == "nps" && is_bool(value)) {
-            argument_data.tournament_config.pgn.track_nps = value == "true";
-        } else if (key == "hashfull" && is_bool(value)) {
-            argument_data.tournament_config.pgn.track_hashfull = value == "true";
-        } else if (key == "tbhits" && is_bool(value)) {
-            argument_data.tournament_config.pgn.track_tbhits = value == "true";
-        } else if (key == "timeleft" && is_bool(value)) {
-            argument_data.tournament_config.pgn.track_timeleft = value == "true";
-        } else if (key == "latency" && is_bool(value)) {
-            argument_data.tournament_config.pgn.track_latency = value == "true";
-        } else if (key == "min" && is_bool(value)) {
-            argument_data.tournament_config.pgn.min = value == "true";
+            pgn.file = value;
         } else if (key == "notation") {
             if (value == "san") {
-                argument_data.tournament_config.pgn.notation = NotationType::SAN;
+                pgn.notation = NotationType::SAN;
             } else if (value == "lan") {
-                argument_data.tournament_config.pgn.notation = NotationType::LAN;
+                pgn.notation = NotationType::LAN;
             } else if (value == "uci") {
-                argument_data.tournament_config.pgn.notation = NotationType::UCI;
+                pgn.notation = NotationType::UCI;
             } else {
                 OptionsParser::throwMissing("pgnout notation", key, value);
             }
         } else if (key == "match_line") {
-            argument_data.tournament_config.pgn.additional_lines_rgx.push_back(value);
-        } else if (key == "pv" && is_bool(value)) {
-            argument_data.tournament_config.pgn.track_pv = value == "true";
-        } else {
+            pgn.additional_lines_rgx.push_back(value);
+        } else if (!parseBool(key, value, bool_options)) {
             OptionsParser::throwMissing("pgnout", key, value);
         }
     }
 }
 
 void parseEpdOut(const KeyValuePairs& params, ArgumentData& argument_data) {
-    argument_data.tournament_config.epd.file =
-        fmt::format("fastchess_{}.epd", time::datetime("%Y%m%d_%H%M%S").value_or(""));
+    auto& epd = argument_data.tournament_config.epd;
+
+    epd.file = fmt::format("fastchess_{}.epd", time::datetime("%Y%m%d_%H%M%S").value_or(""));
 
     for (const auto& [key, value] : params) {
         if (key == "file") {
-            argument_data.tournament_config.epd.file = value;
-        } else if (key == "append" && is_bool(value)) {
-            argument_data.tournament_config.epd.append_file = value == "true";
-        } else {
+            epd.file = value;
+        } else if (!parseBool(key, value, {{"append", epd.append_file}})) {
             OptionsParser::throwMissing("epdout", key, value);
         }
     }
 }
 
 void parseOpening(const KeyValuePairs& params, ArgumentData& argument_data) {
+    auto& opening = argument_data.tournament_config.opening;
+
     for (const auto& [key, value] : params) {
         if (key == "file") {
-            argument_data.tournament_config.opening.file = value;
+            opening.file = value;
             if (str_utils::endsWith(value, ".epd")) {
-                argument_data.tournament_config.opening.format = FormatType::EPD;
+                opening.format = FormatType::EPD;
             } else if (str_utils::endsWith(value, ".pgn")) {
-                argument_data.tournament_config.opening.format = FormatType::PGN;
+                opening.format = FormatType::PGN;
             }
 
             if (!std::filesystem::exists(value)) {
@@ -322,26 +335,25 @@ void parseOpening(const KeyValuePairs& params, ArgumentData& argument_data) {
             }
         } else if (key == "format") {
             if (value == "epd") {
-                argument_data.tournament_config.opening.format = FormatType::EPD;
+                opening.format = FormatType::EPD;
             } else if (value == "pgn") {
-                argument_data.tournament_config.opening.format = FormatType::PGN;
+                opening.format = FormatType::PGN;
             } else {
                 OptionsParser::throwMissing("openings format", key, value);
             }
         } else if (key == "order") {
             if (value == "sequential") {
-                argument_data.tournament_config.opening.order = OrderType::SEQUENTIAL;
+                opening.order = OrderType::SEQUENTIAL;
             } else if (value == "random") {
-                argument_data.tournament_config.opening.order = OrderType::RANDOM;
+                opening.order = OrderType::RANDOM;
             } else {
                 OptionsParser::throwMissing("openings order", key, value);
             }
         } else if (key == "plies") {
-            argument_data.tournament_config.opening.plies = parseScalar<int>(value);
+            opening.plies = parseScalar<int>(value);
         } else if (key == "start") {
-            argument_data.tournament_config.opening.start = parseScalar<int>(value);
-            if (argument_data.tournament_config.opening.start < 1)
-                throw fastchess_exception("Starting offset must be at least 1!");
+            opening.start = parseScalar<int>(value);
+            if (opening.start < 1) throw fastchess_exception("Starting offset must be at least 1!");
         } else if (key == "policy") {
             if (value != "round") throw fastchess_exception("Unsupported opening book policy.");
         } else {
@@ -351,7 +363,9 @@ void parseOpening(const KeyValuePairs& params, ArgumentData& argument_data) {
 }
 
 void parseSprt(const KeyValuePairs& params, ArgumentData& argument_data) {
-    argument_data.tournament_config.sprt.enabled = true;
+    auto& sprt = argument_data.tournament_config.sprt;
+
+    sprt.enabled = true;
 
     if (argument_data.tournament_config.rounds == 0) {
         argument_data.tournament_config.rounds = 500000;
@@ -359,15 +373,15 @@ void parseSprt(const KeyValuePairs& params, ArgumentData& argument_data) {
 
     for (const auto& [key, value] : params) {
         if (key == "elo0") {
-            argument_data.tournament_config.sprt.elo0 = parseScalar<double>(value);
+            sprt.elo0 = parseScalar<double>(value);
         } else if (key == "elo1") {
-            argument_data.tournament_config.sprt.elo1 = parseScalar<double>(value);
+            sprt.elo1 = parseScalar<double>(value);
         } else if (key == "alpha") {
-            argument_data.tournament_config.sprt.alpha = parseScalar<double>(value);
+            sprt.alpha = parseScalar<double>(value);
         } else if (key == "beta") {
-            argument_data.tournament_config.sprt.beta = parseScalar<double>(value);
+            sprt.beta = parseScalar<double>(value);
         } else if (key == "model") {
-            argument_data.tournament_config.sprt.model = value;
+            sprt.model = value;
         } else {
             OptionsParser::throwMissing("sprt", key, value);
         }
@@ -375,17 +389,19 @@ void parseSprt(const KeyValuePairs& params, ArgumentData& argument_data) {
 }
 
 void parseDraw(const KeyValuePairs& params, ArgumentData& argument_data) {
-    argument_data.tournament_config.draw.enabled = true;
+    auto& draw = argument_data.tournament_config.draw;
+
+    draw.enabled = true;
 
     for (const auto& [key, value] : params) {
         if (key == "movenumber") {
-            argument_data.tournament_config.draw.move_number = parseScalar<int>(value);
+            draw.move_number = parseScalar<int>(value);
         } else if (key == "movecount") {
-            argument_data.tournament_config.draw.move_count = parseScalar<int>(value);
+            draw.move_count = parseScalar<int>(value);
         } else if (key == "score") {
             const auto score = parseScalar<int>(value);
             if (score >= 0) {
-                argument_data.tournament_config.draw.score = score;
+                draw.score = score;
             } else {
                 throw fastchess_exception("Score cannot be negative.");
             }
@@ -396,21 +412,21 @@ void parseDraw(const KeyValuePairs& params, ArgumentData& argument_data) {
 }
 
 void parseResign(const KeyValuePairs& params, ArgumentData& argument_data) {
-    argument_data.tournament_config.resign.enabled = true;
+    auto& resign = argument_data.tournament_config.resign;
+
+    resign.enabled = true;
 
     for (const auto& [key, value] : params) {
         if (key == "movecount") {
-            argument_data.tournament_config.resign.move_count = parseScalar<int>(value);
-        } else if (key == "twosided" && is_bool(value)) {
-            argument_data.tournament_config.resign.twosided = value == "true";
+            resign.move_count = parseScalar<int>(value);
         } else if (key == "score") {
             const auto score = parseScalar<int>(value);
             if (score >= 0) {
-                argument_data.tournament_config.resign.score = score;
+                resign.score = score;
             } else {
                 throw fastchess_exception("Score cannot be negative.");
             }
-        } else {
+        } else if (!parseBool(key, value, {{"twosided", resign.twosided}})) {
             OptionsParser::throwMissing("resign", key, value);
         }
     }
@@ -447,41 +463,31 @@ void parseTbAdjudicate(std::string_view value, ArgumentData& argument_data) {
     }
 }
 
-void parseAutoSaveInterval(std::string_view value, ArgumentData& argument_data) {
-    argument_data.tournament_config.autosaveinterval = parseScalar<int>(value);
-}
-
 void parseLog(const KeyValuePairs& params, ArgumentData& argument_data) {
+    auto& log = argument_data.tournament_config.log;
+
     for (const auto& [key, value] : params) {
         if (key == "file") {
-            argument_data.tournament_config.log.file = value;
+            log.file = value;
         } else if (key == "level") {
-            Logger::Level level = Logger::Level::WARN;
-
             if (value == "trace") {
-                level = Logger::Level::TRACE;
+                log.level = Logger::Level::TRACE;
             } else if (value == "warn") {
-                level = Logger::Level::WARN;
+                log.level = Logger::Level::WARN;
             } else if (value == "info") {
-                level = Logger::Level::INFO;
+                log.level = Logger::Level::INFO;
             } else if (value == "err") {
-                level = Logger::Level::ERR;
+                log.level = Logger::Level::ERR;
             } else if (value == "fatal") {
-                level = Logger::Level::FATAL;
+                log.level = Logger::Level::FATAL;
             } else {
                 OptionsParser::throwMissing("log level", key, value);
             }
-
-            argument_data.tournament_config.log.level = level;
-        } else if (key == "append" && is_bool(value)) {
-            argument_data.tournament_config.log.append_file = value == "true";
-        } else if (key == "compress" && is_bool(value)) {
-            argument_data.tournament_config.log.compress = value == "true";
-        } else if (key == "realtime" && is_bool(value)) {
-            argument_data.tournament_config.log.realtime = value == "true";
-        } else if (key == "engine" && is_bool(value)) {
-            argument_data.tournament_config.log.engine_coms = value == "true";
-        } else {
+        } else if (!parseBool(key, value,
+                              {{"append", log.append_file},
+                               {"compress", log.compress},
+                               {"realtime", log.realtime},
+                               {"engine", log.engine_coms}})) {
             OptionsParser::throwMissing("log", key, value);
         }
     }
@@ -494,12 +500,10 @@ void parseEvents(const KeyValuePairs& params, ArgumentData& argument_data) {
         if (key == "file") {
             if (value.empty()) OptionsParser::throwMissing("events", key, value);
             events.file = value;
-        } else if (key == "info" && is_bool(value)) {
-            events.info = value == "true";
         } else if (key == "interval") {
             events.info_interval_ms = parseScalar<int>(value);
             if (events.info_interval_ms < 0) OptionsParser::throwMissing("events", key, value);
-        } else {
+        } else if (!parseBool(key, value, {{"info", events.info}})) {
             OptionsParser::throwMissing("events", key, value);
         }
     }
@@ -572,9 +576,7 @@ void parseConfig(const KeyValuePairs& params, ArgumentData& argument_data) {
 
 void parseReport(const KeyValuePairs& params, ArgumentData& argument_data) {
     for (const auto& [key, value] : params) {
-        if (key == "penta" && is_bool(value)) {
-            argument_data.tournament_config.report_penta = value == "true";
-        } else {
+        if (!parseBool(key, value, {{"penta", argument_data.tournament_config.report_penta}})) {
             OptionsParser::throwMissing("report", key, value);
         }
     }
@@ -590,21 +592,13 @@ void parseOutput(const KeyValuePairs& params, ArgumentData& argument_data) {
     }
 }
 
-void parseConcurrency(std::string_view value, ArgumentData& argument_data) {
-    argument_data.tournament_config.concurrency = parseScalar<int>(value);
-}
-
 void parseCrc(const KeyValuePairs& params, ArgumentData& argument_data) {
     for (const auto& [key, value] : params) {
-        if (key == "pgn" && is_bool(value)) {
-            argument_data.tournament_config.pgn.crc = value == "true";
-        } else {
+        if (!parseBool(key, value, {{"pgn", argument_data.tournament_config.pgn.crc}})) {
             OptionsParser::throwMissing("crc", key, value);
         }
     }
 }
-
-void parseForceConcurrency(ArgumentData& argument_data) { argument_data.tournament_config.force_concurrency = true; }
 
 void parseEvent(const std::vector<std::string>& params, ArgumentData& argument_data) {
     argument_data.tournament_config.pgn.event_name = concat(params);
@@ -614,46 +608,12 @@ void parseSite(const std::vector<std::string>& params, ArgumentData& argument_da
     argument_data.tournament_config.pgn.site = concat(params);
 }
 
-void parseGames(std::string_view value, ArgumentData& argument_data) {
-    argument_data.tournament_config.games = parseScalar<int>(value);
-}
-
-void parseRounds(std::string_view value, ArgumentData& argument_data) {
-    argument_data.tournament_config.rounds = parseScalar<int>(value);
-}
-
-void parseWait(std::string_view value, ArgumentData& argument_data) {
-    argument_data.tournament_config.wait = parseScalar<int>(value);
-}
-
-void parseNoswap(ArgumentData& argument_data) { argument_data.tournament_config.noswap = true; }
-
-void parseReverse(ArgumentData& argument_data) { argument_data.tournament_config.reverse = true; }
-
-void parseRatinginterval(std::string_view value, ArgumentData& argument_data) {
-    argument_data.tournament_config.ratinginterval = parseScalar<int>(value);
-}
-
-void parseScoreinterval(std::string_view value, ArgumentData& argument_data) {
-    argument_data.tournament_config.scoreinterval = parseScalar<int>(value);
-}
-
-void parseSRand(std::string_view value, ArgumentData& argument_data) {
-    argument_data.tournament_config.seed = parseScalar<uint64_t>(value);
-}
-
-void parseSeeds(std::string_view value, ArgumentData& argument_data) {
-    argument_data.tournament_config.gauntlet_seeds = parseScalar<int>(value);
-}
-
 void parseVersion(ArgumentData&) {
     std::cout << OptionsParser::Version << std::endl;
     std::exit(0);
 }
 
 void parseHelp(ArgumentData&) { OptionsParser::printHelp(); }
-
-void parseRecover(ArgumentData& argument_data) { argument_data.tournament_config.recover = true; }
 
 void parseRepeat(const std::vector<std::string>& params, ArgumentData& argument_data) {
     if (params.size() == 1 && is_number(params[0])) {
@@ -685,27 +645,30 @@ void parseTournament(std::string_view value, ArgumentData& argument_data) {
 }
 
 void parseQuick(const KeyValuePairs& params, ArgumentData& argument_data) {
+    auto& config = argument_data.tournament_config;
+
     const auto initial_index = argument_data.configs.size();
     int engine_count         = 0;
 
     for (const auto& [key, value] : params) {
         if (key == "cmd") {
-            argument_data.configs.emplace_back();
-            argument_data.configs.back().cmd  = value;
-            argument_data.configs.back().name = value;
+            auto& engine = argument_data.configs.emplace_back();
 
-            argument_data.configs.back().limit.tc.time      = 10 * 1000;
-            argument_data.configs.back().limit.tc.increment = 100;
+            engine.cmd  = value;
+            engine.name = value;
 
-            argument_data.tournament_config.recover = true;
+            engine.limit.tc.time      = 10 * 1000;
+            engine.limit.tc.increment = 100;
+
+            config.recover = true;
             ++engine_count;
         } else if (key == "book") {
-            argument_data.tournament_config.opening.file  = value;
-            argument_data.tournament_config.opening.order = OrderType::RANDOM;
+            config.opening.file  = value;
+            config.opening.order = OrderType::RANDOM;
             if (str_utils::endsWith(value, ".pgn"))
-                argument_data.tournament_config.opening.format = FormatType::PGN;
+                config.opening.format = FormatType::PGN;
             else if (str_utils::endsWith(value, ".epd"))
-                argument_data.tournament_config.opening.format = FormatType::EPD;
+                config.opening.format = FormatType::EPD;
             else
                 throw fastchess_exception("Please include the .pgn or .epd file extension for the opening book.");
         } else {
@@ -717,7 +680,7 @@ void parseQuick(const KeyValuePairs& params, ArgumentData& argument_data) {
         throw std::runtime_error("Option \"-quick\" requires exactly two cmd entries.");
     }
 
-    if (argument_data.tournament_config.opening.file.empty()) {
+    if (config.opening.file.empty()) {
         throw std::runtime_error("Option \"-quick\" requires a book=FILE entry.");
     }
 
@@ -729,20 +692,19 @@ void parseQuick(const KeyValuePairs& params, ArgumentData& argument_data) {
         second.name += "2";
     }
 
-    argument_data.tournament_config.games  = 2;
-    argument_data.tournament_config.rounds = 25000;
+    config.games  = 2;
+    config.rounds = 25000;
 
-    argument_data.tournament_config.concurrency =
-        std::max(static_cast<int>(1), static_cast<int>(std::thread::hardware_concurrency() - 2));
+    config.concurrency = std::max(static_cast<int>(1), static_cast<int>(std::thread::hardware_concurrency() - 2));
 
-    argument_data.tournament_config.recover = true;
+    config.recover = true;
 
-    argument_data.tournament_config.draw.enabled     = true;
-    argument_data.tournament_config.draw.move_number = 30;
-    argument_data.tournament_config.draw.move_count  = 8;
-    argument_data.tournament_config.draw.score       = 8;
+    config.draw.enabled     = true;
+    config.draw.move_number = 30;
+    config.draw.move_count  = 8;
+    config.draw.score       = 8;
 
-    argument_data.tournament_config.output = OutputType::CUTECHESS;
+    config.output = OutputType::CUTECHESS;
 }
 
 void parseAffinity(const std::vector<std::string>& params, ArgumentData& argument_data) {
@@ -754,10 +716,6 @@ void parseAffinity(const std::vector<std::string>& params, ArgumentData& argumen
     }
 }
 
-void parseMatePvs(ArgumentData& argument_data) { argument_data.tournament_config.check_mate_pvs = true; }
-
-void parseLatency(ArgumentData& argument_data) { argument_data.tournament_config.show_latency = true; }
-
 void parseDebug(ArgumentData&) {
     // throw error
     std::string error_message =
@@ -767,20 +725,24 @@ void parseDebug(ArgumentData&) {
     throw fastchess_exception(error_message);
 }
 
-void parseTestEnv(ArgumentData& argument_data) { argument_data.tournament_config.test_env = true; }
+// Handlers for options which only set a single member of the tournament config.
 
-void parseStrict(ArgumentData& argument_data) { argument_data.tournament_config.strict = true; }
-
-void parseStartupTime(std::string_view value, ArgumentData& argument_data) {
-    argument_data.tournament_config.startup_time = std::chrono::milliseconds(parseScalar<uint64_t>(value));
+// The value is parsed as a T, which may differ from the type of the member.
+template <typename T, typename Member>
+auto setNumber(Member config::Tournament::* member) {
+    return [member](std::string_view value, ArgumentData& argument_data) {
+        argument_data.tournament_config.*member = parseScalar<T>(value);
+    };
 }
 
-void parseUciNewGameTime(std::string_view value, ArgumentData& argument_data) {
-    argument_data.tournament_config.ucinewgame_time = std::chrono::milliseconds(parseScalar<uint64_t>(value));
+auto setMilliseconds(std::chrono::milliseconds config::Tournament::* member) {
+    return [member](std::string_view value, ArgumentData& argument_data) {
+        argument_data.tournament_config.*member = std::chrono::milliseconds(parseScalar<uint64_t>(value));
+    };
 }
 
-void parsePingTime(std::string_view value, ArgumentData& argument_data) {
-    argument_data.tournament_config.ping_time = std::chrono::milliseconds(parseScalar<uint64_t>(value));
+auto setFlag(bool config::Tournament::* member) {
+    return [member](ArgumentData& argument_data) { argument_data.tournament_config.*member = true; };
 }
 
 OptionsParser::OptionsParser(const cli::Args& args) {
@@ -817,47 +779,47 @@ void OptionsParser::registerOptions() {
     addOption<ParamStyle::Single>("tbpieces", parseTbMaxPieces);
     addOption<ParamStyle::None>("tbignore50", parseTbIgnore50);
     addOption<ParamStyle::Single>("tbadjudicate", parseTbAdjudicate);
-    addOption<ParamStyle::Single>("autosaveinterval", parseAutoSaveInterval);
+    addOption<ParamStyle::Single>("autosaveinterval", setNumber<int>(&config::Tournament::autosaveinterval));
     addOption<ParamStyle::KeyValue>("log", parseLog);
     addOption<ParamStyle::KeyValue>("events", parseEvents);
     addOption<ParamStyle::KeyValue>("config", json_config::parseConfig);
     addOption<ParamStyle::KeyValue>("report", parseReport);
     addOption<ParamStyle::KeyValue>("output", parseOutput);
-    addOption<ParamStyle::Single>("concurrency", parseConcurrency);
+    addOption<ParamStyle::Single>("concurrency", setNumber<int>(&config::Tournament::concurrency));
     addOption<ParamStyle::KeyValue>("crc32", parseCrc);
-    addOption<ParamStyle::None>("force-concurrency", parseForceConcurrency);
+    addOption<ParamStyle::None>("force-concurrency", setFlag(&config::Tournament::force_concurrency));
     addOption("event", parseEvent);
     addOption("site", parseSite);
-    addOption<ParamStyle::Single>("games", parseGames);
-    addOption<ParamStyle::Single>("rounds", parseRounds);
-    addOption<ParamStyle::Single>("wait", parseWait);
-    addOption<ParamStyle::None>("noswap", parseNoswap);
-    addOption<ParamStyle::None>("reverse", parseReverse);
-    addOption<ParamStyle::Single>("ratinginterval", parseRatinginterval);
-    addOption<ParamStyle::Single>("scoreinterval", parseScoreinterval);
-    addOption<ParamStyle::Single>("srand", parseSRand);
-    addOption<ParamStyle::Single>("seeds", parseSeeds);
+    addOption<ParamStyle::Single>("games", setNumber<int>(&config::Tournament::games));
+    addOption<ParamStyle::Single>("rounds", setNumber<int>(&config::Tournament::rounds));
+    addOption<ParamStyle::Single>("wait", setNumber<int>(&config::Tournament::wait));
+    addOption<ParamStyle::None>("noswap", setFlag(&config::Tournament::noswap));
+    addOption<ParamStyle::None>("reverse", setFlag(&config::Tournament::reverse));
+    addOption<ParamStyle::Single>("ratinginterval", setNumber<int>(&config::Tournament::ratinginterval));
+    addOption<ParamStyle::Single>("scoreinterval", setNumber<int>(&config::Tournament::scoreinterval));
+    addOption<ParamStyle::Single>("srand", setNumber<uint64_t>(&config::Tournament::seed));
+    addOption<ParamStyle::Single>("seeds", setNumber<int>(&config::Tournament::gauntlet_seeds));
     addOption<ParamStyle::None>("version", parseVersion);
     addOption<ParamStyle::None>("-version", parseVersion);
     addOption<ParamStyle::None>("v", parseVersion);
     addOption<ParamStyle::None>("-v", parseVersion);
     addOption<ParamStyle::None>("help", parseHelp);
     addOption<ParamStyle::None>("-help", parseHelp);
-    addOption<ParamStyle::None>("recover", parseRecover);
+    addOption<ParamStyle::None>("recover", setFlag(&config::Tournament::recover));
     addOption("repeat", parseRepeat);
     addOption<ParamStyle::Single>("variant", parseVariant);
     addOption<ParamStyle::Single>("tournament", parseTournament);
     addOption<ParamStyle::KeyValue>("quick", parseQuick);
     addOption("use-affinity", parseAffinity);
-    addOption<ParamStyle::None>("check-mate-pvs", parseMatePvs);
-    addOption<ParamStyle::None>("show-latency", parseLatency);
+    addOption<ParamStyle::None>("check-mate-pvs", setFlag(&config::Tournament::check_mate_pvs));
+    addOption<ParamStyle::None>("show-latency", setFlag(&config::Tournament::show_latency));
     addOption<ParamStyle::None>("debug", parseDebug);
-    addOption<ParamStyle::None>("testEnv", parseTestEnv);
-    addOption<ParamStyle::None>("strict", parseStrict);
+    addOption<ParamStyle::None>("testEnv", setFlag(&config::Tournament::test_env));
+    addOption<ParamStyle::None>("strict", setFlag(&config::Tournament::strict));
 
-    addOption<ParamStyle::Single>("startup-ms", parseStartupTime);
-    addOption<ParamStyle::Single>("ucinewgame-ms", parseUciNewGameTime);
-    addOption<ParamStyle::Single>("ping-ms", parsePingTime);
+    addOption<ParamStyle::Single>("startup-ms", setMilliseconds(&config::Tournament::startup_time));
+    addOption<ParamStyle::Single>("ucinewgame-ms", setMilliseconds(&config::Tournament::ucinewgame_time));
+    addOption<ParamStyle::Single>("ping-ms", setMilliseconds(&config::Tournament::ping_time));
 }
 
 }  // namespace fastchess::cli

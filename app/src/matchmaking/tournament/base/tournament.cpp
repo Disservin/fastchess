@@ -25,6 +25,8 @@
 #include <matchmaking/output/output.hpp>
 #include <matchmaking/output/output_factory.hpp>
 #include <matchmaking/scoreboard.hpp>
+#include <matchmaking/tournament/gauntlet/scheduler.hpp>
+#include <matchmaking/tournament/roundrobin/scheduler.hpp>
 #include <matchmaking/tournament/schedule/scheduler.hpp>
 #include <types/tournament.hpp>
 
@@ -131,6 +133,11 @@ void emitGameAborted(const MatchData& data, std::size_t game_id) {
 BaseTournament::BaseTournament(const stats_map& results) {
     const auto& config = *config::TournamentConfig;
     const auto total   = setResults(results);
+    const auto players = config::EngineConfigs->size();
+
+    const auto pairings_per_round = config.type == TournamentType::GAUNTLET
+                                        ? GauntletScheduler::pairings(players, config.gauntlet_seeds)
+                                        : RoundRobinScheduler::pairings(players);
 
     initial_matchcount_ = total;
     match_count_        = total;
@@ -138,7 +145,7 @@ BaseTournament::BaseTournament(const stats_map& results) {
     output_ = OutputFactory::create(config.output, config.report_penta);
     cores_  = std::make_unique<affinity::AffinityManager>(config.affinity, config.affinity_cpus,
                                                           getMaxAffinity(*config::EngineConfigs));
-    book_   = std::make_unique<book::OpeningBook>(config, initial_matchcount_);
+    book_   = std::make_unique<book::OpeningBook>(config, initial_matchcount_, pairings_per_round);
 
     auto resolveAppendFlag = [total](bool appendFlag, const char* flagName) {
         if (appendFlag || !total) return appendFlag;

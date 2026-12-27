@@ -12,12 +12,14 @@
 
 namespace fastchess::book {
 
-OpeningBook::OpeningBook(const config::Tournament& config, std::size_t initial_matchcount) {
-    start_  = config.opening.start;
-    games_  = config.games;
-    rounds_ = config.rounds;
-    order_  = config.opening.order;
-    plies_  = config.opening.plies;
+OpeningBook::OpeningBook(const config::Tournament& config, std::size_t initial_matchcount,
+                         std::size_t pairings_per_round) {
+    start_ = config.opening.start;
+    games_ = config.games;
+    order_ = config.opening.order;
+    plies_ = config.opening.plies;
+
+    openings_needed_ = config.rounds * pairings_per_round;
 
     // - 1 because start starts at 1 in the opening options
     offset_ = start_ - 1 + initial_matchcount / games_;
@@ -47,7 +49,7 @@ void OpeningBook::setup(const std::string& file, FormatType type, VariantType vt
         std::visit([offset = offset_](auto& arg) { Openings::rotate(arg.get(), offset); }, openings_);
     }
 
-    std::visit([rounds = rounds_](auto& arg) { Openings::truncate(arg.get(), rounds); }, openings_);
+    std::visit([needed = openings_needed_](auto& arg) { Openings::truncate(arg.get(), needed); }, openings_);
     std::visit([](auto& arg) { Openings::shrink(arg.get()); }, openings_);
 }
 

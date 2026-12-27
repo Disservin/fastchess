@@ -121,6 +121,12 @@ void setCtrlCHandler() {
     if (sigaction(SIGTERM, &sa, NULL) == -1) {
         perror("Error setting up signal handler");
     }
+
+    // Sent when the terminal is closed. It stays ignored if it already is, as with nohup.
+    struct sigaction hup;
+    if (sigaction(SIGHUP, NULL, &hup) == -1 || (hup.sa_handler != SIG_IGN && sigaction(SIGHUP, &sa, NULL) == -1)) {
+        perror("Error setting up signal handler");
+    }
 }
 #endif
 

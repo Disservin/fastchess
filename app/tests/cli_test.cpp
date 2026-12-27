@@ -3,6 +3,9 @@
 #include <types/exception.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <fstream>
 #include <iterator>
 #include <vector>
 #include <regex>
@@ -650,6 +653,50 @@ TEST_SUITE("Option Parsing Tests") {
         REQUIRE(engines.size() == 2);
         CHECK(engines[0].name == "engine1");
         CHECK(engines[1].name == "engine2");
+    }
+
+    TEST_CASE("Saved config keeps the settings of the tournament") {
+        const cli::OptionsParser parser{
+            baseArgs({"-use-affinity", "3,5", "-startup-ms", "1234", "-ucinewgame-ms", "2345", "-ping-ms", "3456",
+                      "-strict", "-tbadjudicate", "DRAW"})};
+
+        const std::string file = "tmp_saved_settings_config.json";
+
+        nlohmann::ordered_json json = parser.getTournamentConfig();
+        json["engines"]             = parser.getEngineConfigs();
+        json["stats"]               = parser.getResults();
+        std::ofstream(file) << json;
+
+        const auto loaded = cli::OptionsParser{buildArgs({"fastchess.exe", "-config", "file=" + file})}
+                                .getTournamentConfig();
+        const auto replaced =
+            cli::OptionsParser{buildArgs({"fastchess.exe", "-config", "file=" + file, "-use-affinity", "7"})}
+                .getTournamentConfig();
+
+        std::remove(file.c_str());
+
+        CHECK(loaded.affinity);
+        CHECK(loaded.affinity_cpus == std::vector<int>({3, 5}));
+        CHECK(loaded.startup_time == std::chrono::milliseconds(1234));
+        CHECK(loaded.ucinewgame_time == std::chrono::milliseconds(2345));
+        CHECK(loaded.ping_time == std::chrono::milliseconds(3456));
+        CHECK(loaded.strict);
+        CHECK(loaded.tb_adjudication.result_type == config::TbAdjudication::ResultType::DRAW);
+
+        CHECK(replaced.affinity_cpus == std::vector<int>({7}));
+    }
+
+    TEST_CASE("Config of an older version uses the defaults for missing settings") {
+        const auto config =
+            cli::OptionsParser{buildArgs({"fastchess.exe", "-config", "file=app/tests/configs/config.json"})}
+                .getTournamentConfig();
+
+        CHECK(config.affinity_cpus.empty());
+        CHECK(config.startup_time == std::chrono::seconds(10));
+        CHECK(config.ucinewgame_time == std::chrono::seconds(60));
+        CHECK(config.ping_time == std::chrono::seconds(60));
+        CHECK(!config.strict);
+        CHECK(config.tb_adjudication.result_type == config::TbAdjudication::ResultType::BOTH);
     }
 
     TEST_CASE("Engine name should be auto-assigned and suffixed") {

@@ -382,6 +382,31 @@ class Process : public IProcess {
         }
     };
 
+    struct SpawnAttributes {
+        posix_spawnattr_t attributes{};
+        SpawnAttributes() {
+            const int rc = posix_spawnattr_init(&attributes);
+            if (rc != 0) throw fastchess_exception::format("posix_spawnattr_init failed: {}", strerror(rc));
+        }
+
+        ~SpawnAttributes() { posix_spawnattr_destroy(&attributes); }
+
+        SpawnAttributes(const SpawnAttributes&)            = delete;
+        SpawnAttributes& operator=(const SpawnAttributes&) = delete;
+
+        // An ignored signal stays ignored in the new process. We ignore SIGPIPE, but an engine should be ended by it
+        // when nobody reads its output anymore.
+        void reset_sigpipe() {
+            sigset_t signals;
+            sigemptyset(&signals);
+            sigaddset(&signals, SIGPIPE);
+
+            int rc = posix_spawnattr_setsigdefault(&attributes, &signals);
+            if (rc == 0) rc = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGDEF);
+            if (rc != 0) throw fastchess_exception::format("resetting SIGPIPE failed: {}", strerror(rc));
+        }
+    };
+
     template <typename SpawnFunc>
     Result spawn_with(char* const* execv_argv, SpawnFunc spawn_func) {
         try {
@@ -406,7 +431,11 @@ class Process : public IProcess {
 
             fa.add_workdir(wd_);
 
-            const int rc = spawn_func(&process_pid_, command_.c_str(), &fa.actions, nullptr, execv_argv, environ);
+            SpawnAttributes attr;
+            attr.reset_sigpipe();
+
+            const int rc =
+                spawn_func(&process_pid_, command_.c_str(), &fa.actions, &attr.attributes, execv_argv, environ);
             if (rc != 0) {
                 throw fastchess_exception::format("posix_spawn failed: {}", std::strerror(rc));
             }

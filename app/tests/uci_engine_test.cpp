@@ -848,6 +848,22 @@ TEST_SUITE("Uci Engine Communication Tests") {
         CHECK(code == engine::process::Status::ERR);
     }
 
+    TEST_CASE("Engines do not inherit the ignored SIGPIPE") {
+        setCtrlCHandler();
+
+        engine::process::Process process;
+        std::vector<engine::process::Line> output;
+
+        process.setRealtimeLogging(false);
+
+        // the shell only gets to the echo if it ignores the signal
+        REQUIRE(process.init(".", "/bin/sh", "-c \"kill -PIPE $$; echo readyok\"", "sh").code ==
+                engine::process::Status::OK);
+        CHECK(process.readOutput(output, "readyok", std::chrono::milliseconds(5000)).code ==
+              engine::process::Status::ERR);
+        CHECK(output.empty());
+    }
+
     TEST_CASE("Lines may end with CRLF") {
         engine::process::Process process;
         std::vector<engine::process::Line> output;

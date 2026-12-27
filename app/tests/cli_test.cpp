@@ -75,6 +75,23 @@ TEST_SUITE("Option Parsing Tests") {
         CHECK_THROWS_WITH_AS(cli::OptionsParser{args}, "Error; cannot use tc and st together!", fastchess_exception);
     }
 
+    TEST_CASE("Should throw tc and st not usable together if st comes first") {
+        const auto args = baseArgs(
+            {"-engine", "cmd=app/tests/mock/engine/dummy_engine", "name=Gamma", "st=5", "tc=10/9.64"});
+
+        CHECK_THROWS_WITH_AS(cli::OptionsParser{args}, "Error; cannot use tc and st together!", fastchess_exception);
+    }
+
+    TEST_CASE("Should keep timemargin if it comes before tc") {
+        const auto args = baseArgs(
+            {"-engine", "cmd=app/tests/mock/engine/dummy_engine", "name=Gamma", "timemargin=500", "tc=1+0.1"});
+        const auto engines = cli::OptionsParser(args).getEngineConfigs();
+
+        CHECK(engines[2].limit.tc.timemargin == 500);
+        CHECK(engines[2].limit.tc.time == 1000);
+        CHECK(engines[2].limit.tc.increment == 100);
+    }
+
     TEST_CASE("Should throw no timecontrol specified") {
         const auto args = cli::Args{
             "fastchess.exe",

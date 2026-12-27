@@ -1,5 +1,6 @@
 #pragma once
 
+#include <iostream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -10,6 +11,8 @@
 #include <types/engine_config.hpp>
 #include <types/enums.hpp>
 #include <types/match_data.hpp>
+
+#include <fmt/include/fmt/format.h>
 
 namespace fastchess {
 
@@ -46,12 +49,20 @@ class IOutput {
     virtual std::string printSprt(const SPRT& sprt, const Stats& stats) = 0;
 
     // Print game start.
-    virtual void startGame(const GamePair<EngineConfiguration, EngineConfiguration>& configs,
-                           std::size_t current_game_count, std::size_t max_game_count) = 0;
+    void startGame(const GamePair<EngineConfiguration, EngineConfiguration>& configs, std::size_t current_game_count,
+                   std::size_t max_game_count) const {
+        std::cout << fmt::format("Started game {} of {} ({} vs {})\n", current_game_count, max_game_count,
+                                 configs.white.name, configs.black.name)
+                  << std::flush;
+    }
 
     // Print game end.
-    virtual void endGame(const GamePair<EngineConfiguration, EngineConfiguration>& configs, const Stats& stats,
-                         const std::string& annotation, std::size_t id) = 0;
+    void endGame(const GamePair<EngineConfiguration, EngineConfiguration>& configs, const Stats& stats,
+                 const std::string& annotation, std::size_t id) const {
+        std::cout << fmt::format("Finished game {} ({} vs {}): {} {{{}}}\n", id, configs.white.name, configs.black.name,
+                                 formatStats(stats), annotation)
+                  << std::flush;
+    }
 
     // Print tournament end.
     virtual void endTournament(std::string_view terminationMessage = "") = 0;

@@ -409,7 +409,7 @@ std::string UciEngine::lastInfoLine() const {
 
         // only consider info lines with score and (multipv 1 if present)
         if (line.find("info") == std::string::npos || line.find(" score ") == std::string::npos ||
-            (line.find(" multipv ") != std::string::npos && line.find(" multipv 1") == std::string::npos)) {
+            parseInfo(line).multipv.value_or(1) != 1) {
             continue;
         }
 

@@ -1,4 +1,6 @@
 #include <game/book/opening_book.hpp>
+#include <matchmaking/tournament/gauntlet/scheduler.hpp>
+#include <matchmaking/tournament/roundrobin/scheduler.hpp>
 #include <types/tournament.hpp>
 
 #include <doctest/doctest.hpp>
@@ -262,5 +264,45 @@ TEST_SUITE("Opening Book Test") {
         CHECK(id.value() == 1);
         CHECK(book[id].fen_epd == chess::constants::STARTPOS);
         CHECK(book[id].moves.size() == 16);
+    }
+
+    TEST_CASE("Every pairing of every round plays a new opening") {
+        constexpr std::size_t rounds = 6;
+        constexpr std::size_t games  = 2;
+
+        config::Tournament tournament;
+        tournament.rounds         = rounds;
+        tournament.games          = games;
+        tournament.opening.file   = "app/tests/data/openings.epd";
+        tournament.opening.format = FormatType::EPD;
+        tournament.opening.order  = OrderType::SEQUENTIAL;
+
+        const auto check = [&](Scheduler& scheduler) {
+            std::size_t count = 0;
+
+            while (const auto pairing = scheduler.next()) {
+                REQUIRE(pairing->opening_id.has_value());
+                CHECK(pairing->opening_id.value() == pairing->pairing_id);
+                count++;
+            }
+
+            CHECK(count == scheduler.total());
+        };
+
+        for (const std::size_t players : {2, 3, 4, 5}) {
+            CAPTURE(players);
+
+            auto roundrobin_book = book::OpeningBook(tournament, 0, RoundRobinScheduler::pairings(players));
+            RoundRobinScheduler roundrobin(&roundrobin_book, players, rounds, games);
+            check(roundrobin);
+
+            for (const std::size_t seeds : {1, 2}) {
+                CAPTURE(seeds);
+
+                auto gauntlet_book = book::OpeningBook(tournament, 0, GauntletScheduler::pairings(players, seeds));
+                GauntletScheduler gauntlet(&gauntlet_book, players, rounds, games, seeds);
+                check(gauntlet);
+            }
+        }
     }
 }

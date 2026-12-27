@@ -16,10 +16,10 @@ class RoundRobinScheduler : public TournamentSchedulerBase {
                         std::size_t played_games = 0)
         : TournamentSchedulerBase(opening_book, players, rounds, games, played_games) {}
 
-    std::size_t total() const override {
-        std::size_t n_pairings = n_players * (n_players - 1) / 2;
-        return n_pairings * n_rounds * n_games_per_round;
-    }
+    // The number of pairings in each round
+    static std::size_t pairings(std::size_t players) { return players * (players - 1) / 2; }
+
+    std::size_t total() const override { return pairings(n_players) * n_rounds * n_games_per_round; }
 
    protected:
     std::size_t getPlayer1Limit() const override { return n_players - 1; }

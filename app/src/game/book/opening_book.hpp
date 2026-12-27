@@ -53,7 +53,9 @@ struct Openings {
 class OpeningBook {
    public:
     OpeningBook() = default;
-    explicit OpeningBook(const config::Tournament& config, std::size_t initial_matchcount = 0);
+    // Every pairing of a round plays a new opening
+    explicit OpeningBook(const config::Tournament& config, std::size_t initial_matchcount = 0,
+                         std::size_t pairings_per_round = 1);
 
     [[nodiscard]] std::optional<std::size_t> fetchId() noexcept;
 
@@ -65,7 +67,8 @@ class OpeningBook {
     std::size_t start_         = 0;
     std::size_t opening_index_ = 0;
     std::size_t offset_        = 0;
-    std::size_t rounds_;
+    // number of openings the tournament needs
+    std::size_t openings_needed_ = 0;
     std::size_t games_;
     int plies_;
     OrderType order_;

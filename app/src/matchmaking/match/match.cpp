@@ -137,6 +137,23 @@ void checkMateScoreSignMismatch(const Player& them, const Player& us, const Boar
     printPositionWarning(warning, info, start_position, data);
 }
 
+// Returns false if the engine could not be started, which also stops the tournament.
+bool startEngine(engine::UciEngine& engine, const std::optional<std::vector<int>>& cpus) {
+    const auto started = engine.start(cpus);
+    if (started) return true;
+
+    // don't report engines which fail to start because of the shutdown
+    if (atomic::stop.load()) return false;
+
+    atomic::stop                 = true;
+    atomic::abnormal_termination = true;
+
+    Logger::print<Logger::Level::FATAL>("Fatal; {} engine startup failure: \"{}\"", engine.getConfig().name,
+                                        started.error());
+
+    return false;
+}
+
 }  // namespace
 
 std::optional<PvCheckResult> checkParsedPvLine(Board board, const engine::UciInfo& info, bool check_mate_pvs) {
@@ -326,28 +343,7 @@ void Match::start(engine::UciEngine& white, engine::UciEngine& black, std::optio
     Player white_player = Player(white);
     Player black_player = Player(black);
 
-    if (auto ret = white_player.engine.start(cpus); !ret) {
-        if (atomic::stop.load()) return;
-
-        atomic::stop                 = true;
-        atomic::abnormal_termination = true;
-
-        Logger::print<Logger::Level::FATAL>("Fatal; {} engine startup failure: \"{}\"",
-                                            white_player.engine.getConfig().name, ret.error());
-
-        return;
-    }
-
-    if (auto ret = black_player.engine.start(cpus); !ret) {
-        if (atomic::stop.load()) return;
-        atomic::stop                 = true;
-        atomic::abnormal_termination = true;
-
-        Logger::print<Logger::Level::FATAL>("Fatal; {} engine startup failure: \"{}\"",
-                                            black_player.engine.getConfig().name, ret.error());
-
-        return;
-    }
+    if (!startEngine(white, cpus) || !startEngine(black, cpus)) return;
 
     if (atomic::stop.load()) {
         return;
@@ -400,11 +396,7 @@ void Match::gameLoop(Player& first, Player& second) {
         } catch (const std::exception& e) {
             Logger::print<Logger::Level::FATAL>("Match failed with exception: {}", e.what());
 
-            current.setLost();
-            opponent.setWon();
-
-            data_.termination = MatchTermination::INTERRUPT;
-            data_.reason      = Match::INTERRUPTED_MSG;
+            finishWithLoss(current, opponent, MatchTermination::INTERRUPT, Match::INTERRUPTED_MSG);
 
             return false;
         }
@@ -423,19 +415,15 @@ bool Match::playMove(Player& us, Player& them) {
     const auto gameover = isGameOver();
     const auto name     = us.engine.getConfig().name;
 
-    if (gameover.second == GameResult::DRAW) {
-        us.setDraw();
-        them.setDraw();
-    }
-
-    if (gameover.second == GameResult::LOSE) {
-        us.setLost();
-        them.setWon();
-    }
-
     if (gameover.first != GameResultReason::NONE) {
-        data_.termination = MatchTermination::NORMAL;
-        data_.reason      = convertChessReason((~board_.sideToMove()).longStr(), gameover.first);
+        const auto reason = convertChessReason((~board_.sideToMove()).longStr(), gameover.first);
+
+        if (gameover.second == GameResult::LOSE) {
+            finishWithLoss(us, them, MatchTermination::NORMAL, reason);
+        } else {
+            finishWithDraw(us, them, MatchTermination::NORMAL, reason);
+        }
+
         return false;
     }
 
@@ -693,53 +681,50 @@ bool Match::isLegal(Move move) const noexcept {
 
 std::pair<chess::GameResultReason, chess::GameResult> Match::isGameOver() const { return board_.isGameOver(); }
 
-void Match::setEngineCrashStatus(Player& loser, Player& winner) {
+void Match::finishWithLoss(Player& loser, Player& winner, MatchTermination termination, std::string reason) {
     loser.setLost();
     winner.setWon();
 
+    data_.termination = termination;
+    data_.reason      = std::move(reason);
+}
+
+void Match::finishWithDraw(Player& us, Player& them, MatchTermination termination, std::string reason) {
+    us.setDraw();
+    them.setDraw();
+
+    data_.termination = termination;
+    data_.reason      = std::move(reason);
+}
+
+void Match::setEngineCrashStatus(Player& loser, Player& winner) {
     stall_or_disconnect_ = true;
 
-    const auto name  = loser.engine.getConfig().name;
-    const auto color = board_.sideToMove().longStr();
-
     if (atomic::stop) {
-        data_.termination = MatchTermination::INTERRUPT;
-        data_.reason      = Match::INTERRUPTED_MSG;
+        finishWithLoss(loser, winner, MatchTermination::INTERRUPT, Match::INTERRUPTED_MSG);
     } else {
-        data_.termination = MatchTermination::DISCONNECT;
-        data_.reason      = fmt::format(Match::DISCONNECT_MSG, color);
+        finishWithLoss(loser, winner, MatchTermination::DISCONNECT,
+                       fmt::format(Match::DISCONNECT_MSG, board_.sideToMove().longStr()));
     }
 
-    LOG_WARN_THREAD("Engine {} disconnects", name);
+    LOG_WARN_THREAD("Engine {} disconnects", loser.engine.getConfig().name);
 }
 
 void Match::setEngineStallStatus(Player& loser, Player& winner) {
-    loser.setLost();
-    winner.setWon();
-
     stall_or_disconnect_ = true;
 
-    const auto name  = loser.engine.getConfig().name;
-    const auto color = board_.sideToMove().longStr();
+    finishWithLoss(loser, winner, MatchTermination::STALL,
+                   fmt::format(Match::STALL_MSG, board_.sideToMove().longStr()));
 
-    data_.termination = MatchTermination::STALL;
-    data_.reason      = fmt::format(Match::STALL_MSG, color);
-
-    LOG_WARN_THREAD("Engine {} stalls", name);
+    LOG_WARN_THREAD("Engine {} stalls", loser.engine.getConfig().name);
 }
 
 void Match::setEngineTimeoutStatus(Player& loser, Player& winner, const std::optional<std::string>& best_move,
                                    int64_t overrun_ms, bool engine_started) {
-    loser.setLost();
-    winner.setWon();
+    finishWithLoss(loser, winner, MatchTermination::TIMEOUT,
+                   formatTimeoutReason(board_.sideToMove().longStr(), overrun_ms));
 
-    const auto name  = loser.engine.getConfig().name;
-    const auto color = board_.sideToMove().longStr();
-
-    data_.termination = MatchTermination::TIMEOUT;
-    data_.reason      = formatTimeoutReason(color, overrun_ms);
-
-    LOG_WARN_THREAD("Engine {} loses on time by {}ms", name, overrun_ms);
+    LOG_WARN_THREAD("Engine {} loses on time by {}ms", loser.engine.getConfig().name, overrun_ms);
 
     // we send a stop command to the engine to prevent it from thinking
     // and wait for a bestmove to appear
@@ -755,14 +740,10 @@ void Match::setEngineTimeoutStatus(Player& loser, Player& winner, const std::opt
 }
 
 void Match::setEngineIllegalMoveStatus(Player& loser, Player& winner, const std::optional<std::string>& best_move) {
-    loser.setLost();
-    winner.setWon();
+    finishWithLoss(loser, winner, MatchTermination::ILLEGAL_MOVE,
+                   fmt::format(Match::ILLEGAL_MSG, board_.sideToMove().longStr()));
 
-    const auto name  = loser.engine.getConfig().name;
-    const auto color = board_.sideToMove().longStr();
-
-    data_.termination = MatchTermination::ILLEGAL_MOVE;
-    data_.reason      = fmt::format(Match::ILLEGAL_MSG, color);
+    const auto& name = loser.engine.getConfig().name;
 
     if (best_move && !uci::isUciMove(*best_move)) {
         Logger::print<Logger::Level::WARN>(
@@ -820,32 +801,18 @@ bool Match::adjudicate(Player& us, Player& them) noexcept {
 
         if ((result == GameResult::WIN || result == GameResult::LOSE) &&
             desired_adju & config::TbAdjudication::ResultType::WIN_LOSS) {
-            Color c = Color::NONE;
+            const bool stm_wins = result == GameResult::WIN;
+            const auto color    = stm_wins ? board_.sideToMove() : ~board_.sideToMove();
 
-            if (result == GameResult::WIN) {
-                us.setLost();
-                them.setWon();
-
-                c = board_.sideToMove();
-            } else {
-                us.setWon();
-                them.setLost();
-
-                c = (~board_.sideToMove());
-            }
-
-            data_.reason      = fmt::format(Match::ADJUDICATION_TB_WIN_MSG, c.longStr());
-            data_.termination = MatchTermination::ADJUDICATION;
+            // the opponent of us is to move
+            finishWithLoss(stm_wins ? us : them, stm_wins ? them : us, MatchTermination::ADJUDICATION,
+                           fmt::format(Match::ADJUDICATION_TB_WIN_MSG, color.longStr()));
 
             return true;
         }
 
         if (result == GameResult::DRAW && desired_adju & config::TbAdjudication::ResultType::DRAW) {
-            us.setDraw();
-            them.setDraw();
-
-            data_.reason      = Match::ADJUDICATION_TB_DRAW_MSG;
-            data_.termination = MatchTermination::ADJUDICATION;
+            finishWithDraw(us, them, MatchTermination::ADJUDICATION, Match::ADJUDICATION_TB_DRAW_MSG);
 
             return true;
         }
@@ -854,33 +821,20 @@ bool Match::adjudicate(Player& us, Player& them) noexcept {
     const auto score = us.engine.lastScore();
     if (config::TournamentConfig->resign.enabled && resign_tracker_.resignable() && score.has_value() &&
         score.value().value < 0) {
-        us.setLost();
-        them.setWon();
-
-        const auto color = board_.sideToMove().longStr();
-
-        data_.termination = MatchTermination::ADJUDICATION;
-        data_.reason      = fmt::format(Match::ADJUDICATION_WIN_MSG, color);
+        finishWithLoss(us, them, MatchTermination::ADJUDICATION,
+                       fmt::format(Match::ADJUDICATION_WIN_MSG, board_.sideToMove().longStr()));
 
         return true;
     }
 
     if (config::TournamentConfig->draw.enabled && draw_tracker_.adjudicatable(board_.fullMoveNumber() - 1)) {
-        us.setDraw();
-        them.setDraw();
-
-        data_.termination = MatchTermination::ADJUDICATION;
-        data_.reason      = Match::ADJUDICATION_MSG;
+        finishWithDraw(us, them, MatchTermination::ADJUDICATION, Match::ADJUDICATION_MSG);
 
         return true;
     }
 
     if (config::TournamentConfig->maxmoves.enabled && maxmoves_tracker_.maxmovesreached()) {
-        us.setDraw();
-        them.setDraw();
-
-        data_.termination = MatchTermination::ADJUDICATION;
-        data_.reason      = Match::ADJUDICATION_MSG;
+        finishWithDraw(us, them, MatchTermination::ADJUDICATION, Match::ADJUDICATION_MSG);
 
         return true;
     }

@@ -188,6 +188,10 @@ class Match {
     // returns the reason and the result of the game, different order than chess lib function
     [[nodiscard]] std::pair<chess::GameResultReason, chess::GameResult> isGameOver() const;
 
+    // sets the results of the players, and why the game ended
+    void finishWithLoss(Player& loser, Player& winner, MatchTermination termination, std::string reason);
+    void finishWithDraw(Player& us, Player& them, MatchTermination termination, std::string reason);
+
     void setEngineCrashStatus(Player& loser, Player& winner);
     void setEngineStallStatus(Player& loser, Player& winner);
     void setEngineTimeoutStatus(Player& loser, Player& winner, const std::optional<std::string>& best_move,

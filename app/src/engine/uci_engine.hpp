@@ -166,6 +166,12 @@ class UciEngine {
    private:
     void loadConfig(const EngineConfiguration& config);
     void sendOptions();
+
+    // Asks the engine for its name and author if it was not started yet. Returns false in case of failure.
+    [[nodiscard]] bool requestId();
+
+    void writeLog(const std::vector<process::Line>& lines) const;
+
     void sendSetoption(const std::string& name, const std::string& value);
 
     std::vector<const process::Line*> getLines(process::Standard type) const {

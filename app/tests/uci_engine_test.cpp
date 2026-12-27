@@ -28,7 +28,7 @@ namespace {
 TEST_CASE("Ignoring SIGPIPE allows broken engine pipes to be handled") {
     setCtrlCHandler();
 
-    struct sigaction action {};
+    struct sigaction action{};
     REQUIRE(sigaction(SIGPIPE, nullptr, &action) == 0);
     CHECK(action.sa_handler == SIG_IGN);
 }
@@ -129,6 +129,25 @@ TEST_SUITE("Uci Engine Communication Tests") {
         CHECK_FALSE(info.nps.has_value());
         CHECK_FALSE(info.score.has_value());
     }
+
+#ifdef _WIN64
+    TEST_CASE("An engine that reads its input with an OVERLAPPED structure waits for it") {
+        EngineConfiguration config;
+        config.cmd = path;
+
+        engine::UciEngine uci_engine(config, false);
+
+        REQUIRE(startTestEngine(uci_engine));
+        REQUIRE(uci_engine.writeEngine("overlapped_read"));
+        REQUIRE(uci_engine.readEngine("reading", std::chrono::milliseconds(5000)).code == engine::process::Status::OK);
+
+        // nothing to read yet: the engine has to wait
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+        REQUIRE(uci_engine.writeEngine("hello"));
+        CHECK(uci_engine.readEngine("read hello", std::chrono::milliseconds(5000)).code == engine::process::Status::OK);
+    }
+#endif
 
     TEST_CASE("Generate exact position commands") {
         EngineConfiguration config;
@@ -618,6 +637,38 @@ TEST_SUITE("Uci Engine Communication Tests") {
         CloseHandle(child);
     }
 
+    TEST_CASE("Writing to an engine that exits without reading it fails") {
+        engine::process::Process process;
+
+        process.setRealtimeLogging(false);
+
+        REQUIRE(process.init(".", std::string(path), "", "dummy").code == engine::process::Status::OK);
+        REQUIRE(process.writeInput("exit_unread\n").code == engine::process::Status::OK);
+
+        // more than fits in the pipe, the write waits until the engine is gone
+        CHECK(process.writeInput(std::string(100000, 'x') + "\n").code == engine::process::Status::ERR);
+    }
+
+    TEST_CASE("An engine that exits with STILL_ACTIVE has ended") {
+        const auto start = std::chrono::steady_clock::now();
+
+        {
+            engine::process::Process process;
+            std::vector<engine::process::Line> output;
+
+            process.setRealtimeLogging(false);
+
+            REQUIRE(process.init(".", std::string(path), "", "dummy").code == engine::process::Status::OK);
+            REQUIRE(process.writeInput("exit_still_active\n").code == engine::process::Status::OK);
+            CHECK(process.readOutput(output, "bestmove", std::chrono::milliseconds(5000)).code ==
+                  engine::process::Status::ERR);
+            CHECK(process.alive().code == engine::process::Status::ERR);
+        }
+
+        // it is not waited for either
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+    }
+
     TEST_CASE("Engines do not show system error dialogs") {
         const UINT error_mode = GetErrorMode();
 
@@ -675,6 +726,72 @@ TEST_SUITE("Uci Engine Communication Tests") {
         CHECK(contains("info string before exit"));
         CHECK(contains("last line without newline"));
         CHECK(contains("error output before exit"));
+    }
+
+    TEST_CASE("An engine can be read by another thread after the one that read it has exited") {
+        engine::process::Process process;
+        std::vector<engine::process::Line> output;
+
+        process.setRealtimeLogging(false);
+
+        REQUIRE(process.init(".", std::string(path), "", "dummy").code == engine::process::Status::OK);
+
+        auto code = engine::process::Status::NONE;
+        std::thread([&] { code = process.readOutput(output, "readyok", std::chrono::milliseconds(50)).code; }).join();
+        CHECK(code == engine::process::Status::TIMEOUT);
+
+        REQUIRE(process.writeInput("isready\n").code == engine::process::Status::OK);
+        CHECK(process.readOutput(output, "readyok", std::chrono::milliseconds(5000)).code ==
+              engine::process::Status::OK);
+
+        CHECK(process.writeInput("quit\n").code == engine::process::Status::OK);
+    }
+
+    TEST_CASE("Interrupting the readers does not wait for an engine whose output is not read") {
+        engine::process::Process process;
+
+        process.setRealtimeLogging(false);
+
+        REQUIRE(process.init(".", std::string(path), "", "dummy").code == engine::process::Status::OK);
+        REQUIRE(process.writeInput("flood\n").code == engine::process::Status::OK);
+
+        // the engine fills its pipe
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+        const auto start = std::chrono::steady_clock::now();
+        interruptReaders();
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(1));
+    }
+
+    TEST_CASE("Output on stderr does not end up in a line of stdout") {
+        const bool should_log = Logger::should_log_;
+
+        for (const bool log : {false, true}) {
+            Logger::should_log_ = log;
+
+            engine::process::Process process;
+            std::vector<engine::process::Line> output;
+
+            process.setRealtimeLogging(false);
+
+            CHECK(process.init(".", std::string(path), "", "dummy").code == engine::process::Status::OK);
+            CHECK(process.writeInput("stderr_within_line\n").code == engine::process::Status::OK);
+            CHECK(process.readOutput(output, "bestmove", std::chrono::milliseconds(5000)).code ==
+                  engine::process::Status::OK);
+
+            CHECK(std::any_of(output.begin(), output.end(), [](const auto& l) {
+                return l.line == "bestmove e2e4" && l.std == engine::process::Standard::OUTPUT;
+            }));
+
+            // when it is not logged, stderr is not read at all
+            for (const auto& line : output) {
+                if (line.line == "error output") CHECK((log && line.std == engine::process::Standard::ERR));
+            }
+
+            CHECK(process.writeInput("quit\n").code == engine::process::Status::OK);
+        }
+
+        Logger::should_log_ = should_log;
     }
 
     TEST_CASE("Lines written after the searchword in the same write are kept for the next read") {

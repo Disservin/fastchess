@@ -14,7 +14,7 @@ bool contains(std::string_view haystack, std::string_view needle) { return hayst
 
 using namespace std;
 
-int main(int argc, char const *argv[]) {
+int main(int argc, char const* argv[]) {
     std::vector<std::string> moves = {"f2f3", "e7e5", "g2g4", "d8h4"};
     int moveIndex                  = 0;
     bool crash_on_go_nodes         = false;
@@ -95,7 +95,7 @@ int main(int argc, char const *argv[]) {
                 "info depth 23 seldepth 24 score cp 20 tbhits 0 nodes 11116018 nps 3164000 hashfull 868 time 3512 pv d2d4 g8f6 c2c4 e7e6 g1f3 d7d5 g2g3 a7a6 b1d2 f8e7 f1g2 e8g8 e1g1 b7b6 d1c2 c8b7 f1d1 d5c4 d2c4 b7e4 c2b3"};
             // clang-format on
 
-            for (const auto &info : infos) {
+            for (const auto& info : infos) {
                 cout << info << endl;
                 this_thread::sleep_for(chrono::milliseconds(ms++));
             }
@@ -117,9 +117,38 @@ int main(int argc, char const *argv[]) {
             } else {
                 cout << "child failed" << endl;
             }
+        } else if (cmd == "exit_unread") {
+            // exit without reading the input that follows
+            Sleep(500);
+            return 0;
+        } else if (cmd == "exit_still_active") {
+            return STILL_ACTIVE;
         } else if (cmd == "error_mode") {
             cout << "error_mode " << GetErrorMode() << endl;
+        } else if (cmd == "overlapped_read") {
+            // reads the next line as Zig's runtime does: an OVERLAPPED structure with an offset and no event
+            cout << "reading" << endl;
+
+            char buffer[64];
+            DWORD bytes = 0;
+            OVERLAPPED overlapped{};
+
+            if (ReadFile(GetStdHandle(STD_INPUT_HANDLE), buffer, sizeof(buffer), &bytes, &overlapped)) {
+                cout << "read " << std::string(buffer, bytes) << flush;
+            } else {
+                cout << "read failed " << GetLastError() << endl;
+                return 1;
+            }
 #endif
+        } else if (cmd == "stderr_within_line") {
+            cout << "bestmove " << flush;
+            cerr << "error output" << endl;
+            cout << "e2e4" << endl;
+        } else if (cmd == "flood") {
+            // write until nobody can read it anymore
+            while (cout << "info string flood" << endl) {
+            }
+            return 1;
         } else if (cmd == "exit_with_output") {
             // exit right after writing, the last line without a newline
             cerr << "error output before exit" << endl;
@@ -164,7 +193,7 @@ int main(int argc, char const *argv[]) {
                 };
                 // clang-format on
 
-                for (const auto &info : infos) {
+                for (const auto& info : infos) {
                     cout << info << endl;
                     this_thread::sleep_for(chrono::milliseconds(ms++));
                 }

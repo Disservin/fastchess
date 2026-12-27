@@ -68,7 +68,7 @@ BaseTournament::~BaseTournament() {
 
     LOG_TRACE("Instructing engines to stop...");
 
-    writeToOpenPipes();
+    interruptReaders();
 
     pool_.kill();
 

@@ -23,21 +23,19 @@ std::atomic_bool interrupted          = false;
 
 util::ThreadVector<ProcessInformation> process_list;
 
-void writeToOpenPipes() {
-    const uint64_t dummy_data = 1;
-
+void interruptReaders() {
     process_list.lock();
 
     for (const auto& process : process_list) {
-        LOG_TRACE("Writing to process with pid/handle: {}", process.identifier);
+        LOG_TRACE("Interrupting reads from process with pid/handle: {}", process.identifier);
 #ifdef _WIN64
-        [[maybe_unused]] DWORD bytes_written;
-        WriteFile(process.fd_write, &dummy_data, sizeof(dummy_data), &bytes_written, nullptr);
+        SetEvent(process.stop_event);
 #else
+        const uint64_t dummy_data = 1;
         [[maybe_unused]] ssize_t bytes_written;
         bytes_written = write(process.fd_write, &dummy_data, sizeof(dummy_data));
-#endif
         assert(bytes_written == sizeof(dummy_data));
+#endif
     }
 
     process_list.unlock();
@@ -75,6 +73,11 @@ BOOL WINAPI handler(DWORD signal) {
         case CTRL_CLOSE_EVENT:
         case CTRL_LOGOFF_EVENT:
         case CTRL_SHUTDOWN_EVENT:
+            consoleHandlerAction();
+            // Windows ends the process as soon as this returns, or after a few seconds. The handler has a thread of its
+            // own: keep it waiting, so that the main thread can save the results and exit.
+            Sleep(INFINITE);
+            break;
         case CTRL_C_EVENT:
         case CTRL_BREAK_EVENT:
             consoleHandlerAction();

@@ -52,6 +52,7 @@ SRC_FILES        := \
 SRC_FILES_TEST   := \
 	$(TESTDIR)/cli_test.cpp \
 	$(TESTDIR)/config_test.cpp \
+	$(TESTDIR)/cpuinfo_win_test.cpp \
 	$(TESTDIR)/elo_test.cpp \
 	$(TESTDIR)/epd_builder_test.cpp \
 	$(TESTDIR)/epd_reader_test.cpp \

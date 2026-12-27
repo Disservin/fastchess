@@ -6,6 +6,8 @@
 #    include <windows.h>
 #endif
 
+#include <core/threading/thread_vector.hpp>
+
 namespace fastchess {
 
 namespace atomic {
@@ -28,6 +30,9 @@ struct ProcessInformation {
     int fd_write;
 #endif
 };
+
+// The engines which are running.
+extern util::ThreadVector<ProcessInformation> process_list;
 
 /**
  * When we receive a SIGINT (Ctrl+C) we want to stop all processes gracefully,

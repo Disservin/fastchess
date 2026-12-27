@@ -1,7 +1,5 @@
 #include <core/globals/globals.hpp>
-#ifndef _WIN64
-#    include <engine/process/process_posix.hpp>
-#endif
+#include <engine/process/process.hpp>
 
 #include <doctest/doctest.hpp>
 

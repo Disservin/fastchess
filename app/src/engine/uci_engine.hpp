@@ -11,15 +11,10 @@
 #include <chess.hpp>
 #include <expected.hpp>
 
-#ifdef _WIN64
-#    include <engine/process/process_win.hpp>
-#else
-#    include <engine/process/process_posix.hpp>
-#endif
-
 #include <core/config/config.hpp>
 #include <engine/option/option_factory.hpp>
 #include <engine/option/options.hpp>
+#include <engine/process/process.hpp>
 #include <types/engine_config.hpp>
 #include <types/score.hpp>
 

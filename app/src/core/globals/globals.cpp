@@ -11,7 +11,6 @@
 #endif
 
 #include <core/logger/logger.hpp>
-#include <core/threading/thread_vector.hpp>
 
 namespace fastchess {
 
